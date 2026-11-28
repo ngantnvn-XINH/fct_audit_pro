@@ -353,6 +353,42 @@ class TestFctAuditPro(unittest.TestCase):
         self.assertIsNotNone(r_oracle)
         self.assertEqual(r_oracle.code, "ROYALTY_SOFTWARE")
 
+    def test_exclude_payroll_staff_advance_and_internal_transfers(self):
+        """Khóa cứng: Tạm ứng nhân viên, thanh toán lương, công tác phí, chuyển tiền nội bộ, phí NH (kể cả USD / TK 1122) TUYỆT ĐỐI không phải thuế nhà thầu."""
+        # 1. Tạm ứng nhân viên nước ngoài chi bằng USD / TK 1122 / TK 141
+        self.assertIsNone(classify_fct_transaction(
+            "Tạm ứng nhân viên (Kim Min Jun) / Advance for staff",
+            partner="Kim Min Jun",
+            debit_acc="141", credit_acc="1122", currency="USD",
+        ))
+        self.assertIsNone(classify_fct_transaction(
+            "Advance for Alex Smith - business trip",
+            partner="Alex Smith",
+            debit_acc="141", credit_acc="1122", currency="USD",
+        ))
+        # 2. Thanh toán lương / thưởng / phụ cấp (kể cả USD / TK 334 / TK 1122)
+        self.assertIsNone(classify_fct_transaction(
+            "Thanh toán lương tháng 11/2023 cho chuyên gia",
+            partner="Kim Min Jun",
+            debit_acc="334", credit_acc="1122", currency="USD",
+        ))
+        self.assertIsNone(classify_fct_transaction(
+            "Salary payment November 2023",
+            partner="John Doe",
+            debit_acc="642", credit_acc="1122", currency="USD",
+        ))
+        # 3. Chuyển tiền nội bộ / bán ngoại tệ / phí ngân hàng
+        self.assertIsNone(classify_fct_transaction(
+            "Chuyển tiền nội bộ giữa các tài khoản",
+            partner="",
+            debit_acc="1121", credit_acc="1122", currency="USD",
+        ))
+        self.assertIsNone(classify_fct_transaction(
+            "Phí chuyển tiền quốc tế / Bank fee",
+            partner="",
+            debit_acc="642", credit_acc="1122", currency="USD",
+        ))
+
 
 if __name__ == "__main__":
     unittest.main()

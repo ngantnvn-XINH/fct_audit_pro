@@ -276,8 +276,37 @@ _DOMESTIC_EXPENSE_HINTS = (
     "ăn uống", "an uong", "tiếp khách", "tiep khach", "cơm trưa", "nước uống",
     "đạo cụ", "dao cu", "props", "văn phòng phẩm", "in ấn", "photo",
     "tiền điện", "tiền nước", "cước điện thoại", "taxi", "xăng xe", "đổ xăng",
-    "lương nhân viên", "bảo hiểm xã hội", "bhxh", "thuế môn bài", "lệ phí môn bài",
 )
+
+# Nghiệp vụ nội bộ / nhân sự / lương / tạm ứng / thuế / ngân hàng -> TUYỆT ĐỐI KHÔNG PHẢI THUẾ NHÀ THẦU
+# (kể cả khi chi trả bằng ngoại tệ USD/KRW/EUR hoặc qua TK 1122 cho lao động nước ngoài — thuộc phạm vi Thuế TNCN, không phải FCT!)
+_NON_FCT_INTERNAL_HINTS = (
+    # Tiền lương, thưởng, phụ cấp, BHXH, TNCN
+    "thanh toán lương", "thanh toan luong", "trả lương", "tra luong",
+    "chi lương", "chi luong", "tiền lương", "tien luong",
+    "lương tháng", "luong thang", "lương nhân viên", "luong nhan vien",
+    "bảng lương", "bang luong", "salary", "payroll",
+    "thưởng tháng", "thuong thang", "tiền thưởng", "tien thuong", "bonus",
+    "phụ cấp", "phu cap", "allowance",
+    "bảo hiểm xã hội", "bhxh", "bhyt", "bhtn", "kinh phí công đoàn", "kpcđ",
+    "thuế tncn", "thue tncn", "quyết toán tncn",
+    # Tạm ứng nhân viên, hoàn ứng, công tác phí
+    "tạm ứng nhân viên", "tam ung nhan vien", "tạm ứng công tác", "tam ung cong tac",
+    "tạm ứng cho", "tam ung cho", "thanh toán tạm ứng", "thanh toan tam ung",
+    "hoàn ứng", "hoan ung", "advance for", "staff advance", "employee advance",
+    "cash advance", "công tác phí", "cong tac phi", "per diem", "reimbursement",
+    # Chuyển tiền nội bộ, mua bán ngoại tệ, nộp thuế NSNN, phí ngân hàng, CLTG
+    "chuyển tiền nội bộ", "chuyen tien noi bo", "internal transfer",
+    "bán ngoại tệ", "ban ngoai te", "mua ngoại tệ", "mua ngoai te",
+    "rút tiền mặt", "rut tien mat", "nộp tiền mặt", "nop tien mat",
+    "nộp thuế", "nop thue", "thuế môn bài", "lệ phí môn bài",
+    "phí ngân hàng", "phi ngan hang", "phí chuyển tiền", "phi chuyen tien",
+    "bank fee", "bank charge", "chênh lệch tỷ giá", "chenh lech ty gia",
+    "đánh giá lại tỷ giá", "danh gia lai ty gia",
+)
+
+# Tài khoản kế toán KHÔNG phải giao dịch nhà thầu (lương 334, thuế 333, bảo hiểm 3382-3386, CLTG 413)
+_NON_FCT_ACCOUNT_PREFIXES = ("334", "333", "3382", "3383", "3384", "3386", "413")
 
 _FOREIGN_ENTITY_HINTS = (
     "pte. ltd", "pte ltd", "pte.", "limited", "ltd", "inc.", "inc", "corp.", "corp",
@@ -356,12 +385,31 @@ def classify_fct_transaction(
     desc_l = (description or "").lower()
     part_l = (partner or "").lower()
     txt = f"{desc_l} {part_l}"
-    accs = f"{debit_acc} {credit_acc}".strip()
+    d_acc = (debit_acc or "").strip()
+    c_acc = (credit_acc or "").strip()
+    accs = f"{d_acc} {c_acc}".strip()
     curr = (currency or "").strip().upper()
 
     is_foreign_currency = (curr not in ("", "VND", "VNĐ")) or ("1122" in accs)
 
-    # BƯỚC 0: Cửa chặn cứng — LOẠI TUYỆT ĐỐI nhà cung cấp nội địa Việt Nam (không bị ghi đè!)
+    # BƯỚC 0A: Cửa chặn cứng nghiệp vụ KHÔNG PHẢI NHÀ THẦU (kể cả khi chi bằng ngoại tệ / TK 1122!)
+    # - Tiền lương (334), thuế NSNN (333), BHXH/KPCĐ (3382-3386), CLTG (413)
+    if d_acc.startswith(_NON_FCT_ACCOUNT_PREFIXES) or c_acc.startswith(_NON_FCT_ACCOUNT_PREFIXES):
+        return None
+    # - Chuyển tiền nội bộ / mua bán ngoại tệ / rút tiền mặt giữa các tài khoản tiền (111, 112, 113)
+    _cash_prefixes = ("111", "112", "113")
+    if d_acc.startswith(_cash_prefixes) and c_acc.startswith(_cash_prefixes):
+        return None
+    # - Diễn giải là lương, thưởng, tạm ứng nhân viên, hoàn ứng, công tác phí, phí ngân hàng, chuyển khoản nội bộ...
+    if any(w in desc_l for w in _NON_FCT_INTERNAL_HINTS):
+        return None
+
+    has_global_platform_in_desc = any(_kw_match(w, desc_l) for w in _GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED)
+    # - Tài khoản 141 (Tạm ứng nhân viên): chỉ giữ nếu diễn giải ghi rõ chi cho nền tảng toàn cầu (Google Ads, AWS...)
+    if (d_acc.startswith("141") or c_acc.startswith("141")) and not has_global_platform_in_desc:
+        return None
+
+    # BƯỚC 0B: Cửa chặn cứng — LOẠI TUYỆT ĐỐI nhà cung cấp nội địa Việt Nam (không bị ghi đè!)
     if is_domestic_vietnamese_partner(partner):
         return None
 
@@ -370,7 +418,6 @@ def classify_fct_transaction(
         _kw_match(w, part_l) for w in _GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED
     )
     has_foreign_in_desc = any(_kw_match(w, desc_l) for w in _FOREIGN_ENTITY_HINTS)
-    has_global_platform_in_desc = any(_kw_match(w, desc_l) for w in _GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED)
 
     # Nếu không có tên đối tượng trên sổ, kiểm tra tên pháp nhân nội địa VN ngay trong diễn giải
     if not has_named_partner:
