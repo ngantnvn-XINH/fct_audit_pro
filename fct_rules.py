@@ -286,13 +286,16 @@ def classify_fct_transaction(
     is_foreign_currency = (curr not in ("", "VND", "VNĐ")) or ("1122" in accs)
     has_foreign_entity = any(_kw_match(w, txt) for w in _FOREIGN_ENTITY_HINTS)
     has_global_platform = any(_kw_match(w, txt) for w in _GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED)
-    is_domestic_partner = any(w in part_l for w in _DOMESTIC_PARTNER_HINTS) and not has_foreign_entity
+    is_domestic_partner = (
+        any(w in part_l for w in _DOMESTIC_PARTNER_HINTS)
+        or (not part_l and any(w in desc_l for w in _DOMESTIC_PARTNER_HINTS))
+    ) and not has_foreign_entity
     is_domestic_expense = any(w in desc_l for w in _DOMESTIC_EXPENSE_HINTS) and not has_foreign_entity and not is_foreign_currency
 
-    # Loại ngay chi phí tiêu dùng/sản xuất nội địa (ăn uống, đạo cụ, tiếp khách...) hoặc NCC Việt Nam (Cty TNHH/CP VN thanh toán VND)
+    # Loại ngay chi phí tiêu dùng/sản xuất nội địa (ăn uống, đạo cụ, tiếp khách...) hoặc NCC Việt Nam (Cty TNHH/CP VN)
     if is_domestic_expense:
         return None
-    if is_domestic_partner and not is_foreign_currency and not has_global_platform:
+    if is_domestic_partner and not is_foreign_currency:
         return None
 
     # 1. Kiểm tra miễn trừ Incoterms E/F/C trước (trừ khi kèm từ khóa lắp đặt/dịch vụ tại VN)

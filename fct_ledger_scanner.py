@@ -145,35 +145,73 @@ def scan_fct_ledgers(
             if not raw_rows:
                 continue
 
-            # Dò dòng tiêu đề trong 30 dòng đầu của từng sheet
+            # Dò dòng tiêu đề trong 30 dòng đầu của từng sheet (hỗ trợ cả tiêu đề 2 dòng gộp kiểu MISA/FAST/BRAVO)
             hdr_idx: Optional[int] = None
+            data_start_idx: int = 0
             cmap: Dict[str, int] = {}
             for idx, row in enumerate(raw_rows[:30]):
-                cells = [_clean_text(c).lower() for c in row]
-                has_desc = any(k in c for c in cells for k in ("diễn giải", "dien giai", "nội dung", "noi dung"))
-                has_amt = any(k in c for c in cells for k in ("phát sinh", "số tiền", "so tien", "nợ", "có"))
+                cells_r1 = [_clean_text(c).lower() for c in row]
+                has_desc = any(k in c for c in cells_r1 for k in ("diễn giải", "dien giai", "nội dung", "noi dung"))
+                has_amt = any(k in c for c in cells_r1 for k in ("phát sinh", "số tiền", "so tien", "nợ", "có"))
                 if has_desc and has_amt:
                     hdr_idx = idx
-                    for ci, h in enumerate(cells):
-                        if any(k in h for k in ("ngày ct", "ngày chứng từ", "ngày hạch toán", "ngày ghi sổ", "ngay ct")):
+                    data_start_idx = idx + 1
+                    # Kiểm tra xem dòng kế tiếp có phải dòng tiêu đề con (VD: Mã | Tên | Nợ | Có) không
+                    cells_combined = list(cells_r1)
+                    if idx + 1 < len(raw_rows):
+                        sub_cells = [_clean_text(c).lower() for c in raw_rows[idx + 1]]
+                        sub_hits = sum(
+                            1 for sc in sub_cells
+                            if sc in ("mã", "ma", "tên", "ten", "nợ", "no", "có", "co", "số", "so", "ngày", "ngay", "vnd", "vnđ", "nguyên tệ", "quy đổi")
+                            or any(k in sc for k in ("phát sinh nợ", "phát sinh có", "tên đối tượng", "mã đối tượng", "số hiệu", "ngày tháng"))
+                        )
+                        if sub_hits >= 2:
+                            data_start_idx = idx + 2
+                            max_len = max(len(cells_r1), len(sub_cells))
+                            last_parent = ""
+                            cells_combined = []
+                            for ci in range(max_len):
+                                p_txt = cells_r1[ci] if ci < len(cells_r1) else ""
+                                s_txt = sub_cells[ci] if ci < len(sub_cells) else ""
+                                if p_txt:
+                                    last_parent = p_txt
+                                elif s_txt and last_parent:
+                                    p_txt = last_parent
+                                cells_combined.append(f"{p_txt} {s_txt}".strip())
+
+                    for ci, h in enumerate(cells_combined):
+                        if any(k in h for k in ("ngày ct", "ngày chứng từ", "ngày hạch toán", "ngày ghi sổ", "ngay ct", "chứng từ ngày")):
                             cmap.setdefault("ngay_ct", ci)
-                        elif any(k in h for k in ("số ct", "số chứng từ", "số hiệu", "so ct")):
+                        elif any(k in h for k in ("số ct", "số chứng từ", "số hiệu", "so ct", "chứng từ số")):
                             cmap.setdefault("so_ct", ci)
                         elif any(k in h for k in ("diễn giải", "dien giai", "nội dung", "noi dung")):
                             cmap.setdefault("dien_giai", ci)
-                        elif any(k in h for k in ("đối tượng", "nhà cung cấp", "khách hàng", "tên đối tác", "doi tuong")):
+                        # Ưu tiên TÊN đối tượng / TÊN NCC hơn MÃ đối tượng!
+                        elif any(k in h for k in (
+                            "tên đối tượng", "ten doi tuong", "đối tượng tên",
+                            "tên nhà cung cấp", "ten nha cung cap", "nhà cung cấp tên",
+                            "tên ncc", "ten ncc", "tên khách hàng", "ten khach hang", "tên kh",
+                            "tên đối tác", "tên đơn vị", "ten don vi", "vendor name", "supplier name", "partner name",
+                        )):
+                            cmap["doi_tuong"] = ci
+                        elif any(k in h for k in ("mã đối tượng", "ma doi tuong", "mã ncc", "ma ncc", "mã kh", "đối tượng mã")):
+                            cmap.setdefault("ma_doi_tuong", ci)
+                        elif any(k in h for k in (
+                            "đối tượng", "nhà cung cấp", "khách hàng", "đối tác", "doi tuong",
+                            "kh/ncc", "ncc", "đơn vị", "người nhận", "vendor", "supplier", "partner", "payee",
+                        )) and "tài khoản" not in h and "tk " not in h:
                             cmap.setdefault("doi_tuong", ci)
-                        elif any(k in h for k in ("tk nợ", "tài khoản nợ", "tk no")) or h == "tài khoản":
+                        elif any(k in h for k in ("tk nợ", "tài khoản nợ", "tk no")) or h in ("tài khoản", "số hiệu tk", "tk"):
                             cmap.setdefault("tk_no", ci)
                         elif any(k in h for k in ("tk có", "tài khoản có", "tk đối ứng", "tk co", "đối ứng")):
                             cmap.setdefault("tk_co", ci)
-                        elif any(k in h for k in ("loại tiền", "tiền tệ", "ngoại tệ", "currency")) and "số tiền" not in h:
+                        elif any(k in h for k in ("loại tiền", "tiền tệ", "ngoại tệ", "currency")) and "số tiền" not in h and "phát sinh" not in h:
                             cmap.setdefault("loai_tien", ci)
                         elif any(k in h for k in ("nguyên tệ", "số tiền nt", "ps nợ nt", "ps có nt")):
                             cmap.setdefault("nguyen_te", ci)
-                        elif any(k in h for k in ("phát sinh nợ", "ps nợ", "số tiền nợ")):
+                        elif any(k in h for k in ("phát sinh nợ", "ps nợ", "số tiền nợ")) or h in ("nợ", "số phát sinh nợ"):
                             cmap.setdefault("ps_no", ci)
-                        elif any(k in h for k in ("phát sinh có", "ps có", "số tiền có")):
+                        elif any(k in h for k in ("phát sinh có", "ps có", "số tiền có")) or h in ("có", "số phát sinh có"):
                             cmap.setdefault("ps_co", ci)
                         elif any(k in h for k in ("số tiền", "thành tiền", "giá trị")):
                             cmap.setdefault("so_tien", ci)
@@ -186,9 +224,9 @@ def scan_fct_ledgers(
                 ci = cmap.get(k)
                 return row[ci] if (ci is not None and ci < len(row)) else None
 
-            for row in raw_rows[hdr_idx + 1:]:
+            for row in raw_rows[data_start_idx:]:
                 dien_giai = _clean_text(_g(row, "dien_giai"))
-                doi_tuong = _clean_text(_g(row, "doi_tuong"))
+                doi_tuong = _clean_text(_g(row, "doi_tuong")) or _clean_text(_g(row, "ma_doi_tuong"))
                 if not dien_giai and not doi_tuong:
                     continue
                 if any(k in dien_giai.lower() for k in ("cộng phát sinh", "tổng cộng", "số dư đầu kỳ", "số dư cuối kỳ", "kết chuyển")):

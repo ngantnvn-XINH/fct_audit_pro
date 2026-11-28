@@ -265,6 +265,23 @@ class TestFctAuditPro(unittest.TestCase):
         self.assertIsNotNone(r_tt)
         self.assertEqual(r_tt.code, "ONLINE_ADS")
 
+        # Kiểm thử Sổ kế toán có tiêu đề 2 dòng gộp (Đối tượng: Mã | Tên; Số phát sinh: Nợ | Có):
+        # phải lấy đúng Tên đối tượng (không lấy nhầm Mã) và loại NCC nội địa kể cả khi diễn giải có 'Google Ads'!
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p = os.path.join(tmpdir, "So2Dong_2024.xlsx")
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.append(["Ngày CT", "Số CT", "Đối tượng", None, "Diễn giải", "TK Nợ", "TK Có", "Số phát sinh", None])
+            ws.append([None, None, "Mã", "Tên", None, None, None, "Nợ", "Có"])
+            # NCC Việt Nam (Agency chạy Google Ads trong nước, thanh toán VND) -> PHẢI LOẠI!
+            ws.append(["10/06/2024", "HD01", "NCC001", "Công ty TNHH Agency VN", "Phí dịch vụ chạy Google Ads tháng 6", "6417", "331", 40_000_000, 0])
+            # NCC Nước ngoài thật sự -> PHẢI BẮT và hiển thị đúng Tên đối tượng!
+            ws.append(["12/06/2024", "UNC02", "NCC999", "Google Asia Pacific Pte Ltd", "Google Ads June 2024", "6417", "1122", 60_000_000, 0])
+            wb.save(p)
+            entries = scan_fct_ledgers([p])
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0].doi_tuong, "Google Asia Pacific Pte Ltd")
+
 
 if __name__ == "__main__":
     unittest.main()
