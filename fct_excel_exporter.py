@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 from collections import defaultdict
 from typing import Any, Dict, List, Sequence
 
@@ -22,6 +23,15 @@ from openpyxl.utils import get_column_letter
 from fct_reconciler import FctReconciledLedgerRow
 from fct_rules import TT103_REFERENCE_TABLE
 from fct_xml_parser import FctDeclContractItem
+
+_ILLEGAL_XL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _safe_xl(val: Any) -> Any:
+    """Lọc sạch ký tự điều khiển ẩn bất hợp pháp để openpyxl không bao giờ báo IllegalCharacterError."""
+    if isinstance(val, str):
+        return _ILLEGAL_XL_RE.sub(" ", val)
+    return val
 
 
 def export_fct_audit_excel(
@@ -98,7 +108,7 @@ def export_fct_audit_excel(
             d.audit_flag,
         ]
         for ci, v in enumerate(vals, start=1):
-            c = ws_decl.cell(r, ci, v)
+            c = ws_decl.cell(r, ci, _safe_xl(v))
             c.font = f_err if (d.is_issue and ci == 23) else (f_bold if ci == 19 else f_reg)
             c.border = b_thin
             if ci in (3, 9):
@@ -179,7 +189,7 @@ def export_fct_audit_excel(
             f"{row_obj.group_label} | {row_obj.legal_violation}",
         ]
         for ci, v in enumerate(vals, start=1):
-            c = ws_led.cell(r, ci, v)
+            c = ws_led.cell(r, ci, _safe_xl(v))
             c.font = f_err if (row_obj.group == "C" and ci in (11, 17, 21)) else f_reg
             c.border = b_thin
             if ci == 2:

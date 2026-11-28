@@ -166,6 +166,33 @@ class TestFctAuditPro(unittest.TestCase):
         self.assertGreaterEqual(len(search_fct_knowledge("DTA")), 1)
         self.assertGreaterEqual(len(search_fct_knowledge("bản quyền")), 1)
 
+    def test_05_sanitize_illegal_excel_control_chars(self) -> None:
+        """Kiểm thử lọc sạch ký tự điều khiển ẩn (\\x0b, \\x1f...) để không bao giờ văng IllegalCharacterError khi xuất Excel."""
+        from fct_ledger_scanner import FctLedgerEntry
+        from fct_rules import FCT_RULES
+
+        bad_entry = FctLedgerEntry(
+            source_file="test.xlsx",
+            ngay_ct=datetime.date(2024, 5, 10),
+            year=2024,
+            so_ct="PC01",
+            tk_no="6417",
+            tk_co="1122",
+            doi_tuong="Vendor\x0bTest",
+            dien_giai="Phi quang cao\x0b\x1fGoogle Ads - 100%",
+            loai_tien="VND",
+            nguyen_te=0.0,
+            so_tien_vnd=10_000_000.0,
+            rule=FCT_RULES[3],
+        )
+        rec_rows, summary = reconcile_fct_ledger_vs_declarations([bad_entry], [])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_x = os.path.join(tmpdir, "clean_out.xlsx")
+            export_fct_audit_excel(out_x, [], rec_rows, summary)
+            wb = openpyxl.load_workbook(out_x)
+            self.assertIn("CanhBao_BoSot_SoKeToan", wb.sheetnames)
+            self.assertNotIn("\x0b", str(wb["CanhBao_BoSot_SoKeToan"]["G2"].value))
+
 
 if __name__ == "__main__":
     unittest.main()
