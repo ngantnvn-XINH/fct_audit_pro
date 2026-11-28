@@ -68,8 +68,10 @@ FCT_RULES: Tuple[FctCategoryRule, ...] = (
         cit_rate=0.05,
         legal_basis="Điểm a K2 Đ12 & Điểm a K2 Đ13 TT 103/2014/TT-BTC; Đ76-81 TT 80/2021",
         keywords=(
-            "google", "google ads", "facebook", "meta", "tiktok", "youtube", "linkedin",
-            "quảng cáo trực tuyến", "quang cao", "online ads", "digital marketing",
+            "google ads", "google asia", "google ireland", "google llc",
+            "facebook ads", "facebook ireland", "meta platforms", "meta ireland",
+            "tiktok ads", "tiktok pte", "bytedance", "youtube ads", "linkedin ireland",
+            "quảng cáo trực tuyến", "online ads", "digital marketing",
         ),
         accounts=("641", "642", "331", "1122", "111", "141"),
         note="Chịu 5% GTGT + 5% TNDN (trừ khi NCCNN đã khai nộp qua Cổng NCCNN và có chứng từ hợp lệ).",
@@ -233,6 +235,36 @@ def _kw_match(kw: str, txt: str) -> bool:
     return kw in txt
 
 
+_DOMESTIC_PARTNER_HINTS = (
+    "công ty tnhh", "cong ty tnhh", "cty tnhh",
+    "công ty cp", "cong ty cp", "công ty cổ phần", "cong ty co phan", "cty cp",
+    "dntn", "doanh nghiệp tư nhân", "hộ kinh doanh", "ho kinh doanh",
+    "nhà hàng", "nha hang", "khách sạn", "khach san", "siêu thị",
+    "misa", "viettel", "vnpt", "fpt", "mobifone", "bkav", "vnpost",
+)
+
+_DOMESTIC_EXPENSE_HINTS = (
+    "ăn uống", "an uong", "tiếp khách", "tiep khach", "cơm trưa", "nước uống",
+    "đạo cụ", "dao cu", "props", "văn phòng phẩm", "in ấn", "photo",
+    "tiền điện", "tiền nước", "cước điện thoại", "taxi", "xăng xe", "đổ xăng",
+)
+
+_FOREIGN_ENTITY_HINTS = (
+    "pte. ltd", "pte ltd", "limited", "ltd", "inc.", "inc", "corp.", "corp",
+    "gmbh", "llc", "co., ltd", "singapore", "ireland", "japan", "korea",
+    "hong kong", "usa", "uk", "nước ngoài", "nuoc ngoai", "offshore",
+    "asia pacific", "bytedance", "meta platforms", "google asia", "google ireland",
+    "amazon web services", "microsoft regional", "oracle", "sap ", "adobe", "atlassian",
+)
+
+_GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED = (
+    "google ads", "google asia", "google ireland", "facebook ads", "meta platforms",
+    "meta ireland", "tiktok ads", "tiktok pte", "aws", "amazon web services",
+    "azure", "cloudflare", "openai", "chatgpt", "zoom", "canva", "slack",
+    "salesforce", "github", "dropbox", "oracle", "sap", "adobe", "autodesk", "atlassian",
+)
+
+
 def classify_fct_transaction(
     description: str,
     partner: str = "",
@@ -242,11 +274,26 @@ def classify_fct_transaction(
 ) -> Optional[FctCategoryRule]:
     """
     Phân loại 1 dòng bút toán sổ kế toán theo Ma trận rủi ro FCT (TT 103/2014).
-    Trả về FctCategoryRule phù hợp nhất, hoặc None nếu không có dấu hiệu nhà thầu nước ngoài.
+    Tự động loại trừ các chi phí / nhà cung cấp nội địa Việt Nam (ăn uống, tiếp khách, Cty TNHH/CP VN...)
+    để tránh báo giả (false positive).
     """
-    txt = f"{description} {partner}".lower()
+    desc_l = (description or "").lower()
+    part_l = (partner or "").lower()
+    txt = f"{desc_l} {part_l}"
     accs = f"{debit_acc} {credit_acc}".strip()
     curr = (currency or "").strip().upper()
+
+    is_foreign_currency = (curr not in ("", "VND", "VNĐ")) or ("1122" in accs)
+    has_foreign_entity = any(_kw_match(w, txt) for w in _FOREIGN_ENTITY_HINTS)
+    has_global_platform = any(_kw_match(w, txt) for w in _GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED)
+    is_domestic_partner = any(w in part_l for w in _DOMESTIC_PARTNER_HINTS) and not has_foreign_entity
+    is_domestic_expense = any(w in desc_l for w in _DOMESTIC_EXPENSE_HINTS) and not has_foreign_entity and not is_foreign_currency
+
+    # Loại ngay chi phí tiêu dùng/sản xuất nội địa (ăn uống, đạo cụ, tiếp khách...) hoặc NCC Việt Nam (Cty TNHH/CP VN thanh toán VND)
+    if is_domestic_expense:
+        return None
+    if is_domestic_partner and not is_foreign_currency and not has_global_platform:
+        return None
 
     # 1. Kiểm tra miễn trừ Incoterms E/F/C trước (trừ khi kèm từ khóa lắp đặt/dịch vụ tại VN)
     exempt_rule = FCT_RULES[0]
@@ -257,23 +304,15 @@ def classify_fct_transaction(
     # 2. Quét lần lượt các nhóm rủi ro đặc thù
     for rule in FCT_RULES[1:]:
         if any(_kw_match(k, txt) for k in rule.keywords):
-            # Riêng 'lãi vay' chỉ bắt khi có dấu hiệu nước ngoài / ngoại tệ / TK 1122 / đối tác nước ngoài
-            if rule.code == "INTEREST":
-                foreign_hint = (
-                    curr not in ("", "VND", "VNĐ")
-                    or "1122" in accs
-                    or any(w in txt for w in ("foreign", "nước ngoài", "nuoc ngoai", "usd", "eur", "jpy", "sgd", "gbp", "offshore", "shareholder", "pte", "ltd", "inc", "corp", "gmbh", "co.,"))
-                )
-                if not foreign_hint:
+            # Các nhóm có từ khóa tiếng Việt chung chung (dịch vụ, tư vấn, phần mềm, lãi vay, xây dựng...)
+            # BẮT BUỘC phải có thêm yếu tố nước ngoài (ngoại tệ / TK 1122 / đối tác NN / nền tảng toàn cầu)
+            if rule.code in ("INTEREST", "SERVICES_EXPERT", "CONSTRUCTION_EPC", "TRANSPORT_INTL", "ROYALTY_SOFTWARE", "HOTEL_CASINO", "DERIVATIVES"):
+                if not (is_foreign_currency or has_foreign_entity or has_global_platform):
                     continue
             return rule
 
     # 3. Nếu thanh toán bằng ngoại tệ (TK 1122 hoặc cột loại tiền != VND) hoặc tên đối tác nước ngoài
-    foreign_partner_hint = any(
-        w in txt
-        for w in ("pte. ltd", "pte ltd", "limited", "ltd", "inc.", "corp.", "gmbh", "llc", "co., ltd", "singapore", "japan", "korea", "hong kong", "usa", "nước ngoài", "nuoc ngoai")
-    )
-    if (curr and curr not in ("VND", "VNĐ")) or ("1122" in accs) or (foreign_partner_hint and any(a in accs for a in ("331", "635", "641", "642", "627", "242", "211", "213"))):
+    if is_foreign_currency or (has_foreign_entity and any(a in accs for a in ("331", "635", "641", "642", "627", "242", "211", "213"))):
         return DEFAULT_FOREIGN_RULE
 
     return None

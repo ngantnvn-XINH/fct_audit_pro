@@ -255,6 +255,16 @@ class TestFctAuditPro(unittest.TestCase):
         self.assertIn("Khớp gộp tháng", rec_rows[0].group_label)
         self.assertEqual(rec_rows[3].group, "C")
 
+    def test_08_ignore_domestic_expenses_and_vietnamese_suppliers(self) -> None:
+        """Kiểm thử loại trừ chi phí nội địa (ăn uống + props TikTok clips, NCC Công ty TNHH VN chạy dịch vụ/phần mềm) không báo giả FCT."""
+        self.assertIsNone(classify_fct_transaction("Ăn uống - Payment for daily content + Props TikTok Clips", "", "642", "111", "VND"))
+        self.assertIsNone(classify_fct_transaction("Phí dịch vụ quảng cáo nội địa", "Công ty TNHH Truyền thông Mẫu VN", "641", "331", "VND"))
+        self.assertIsNone(classify_fct_transaction("Mua phần mềm kế toán", "Công ty CP MISA", "642", "331", "VND"))
+        # Ngược lại, Google Ads / TikTok Pte Ltd thực sự vẫn phải bắt chuẩn!
+        r_tt = classify_fct_transaction("Thanh toán phí quảng cáo TikTok Ads", "TikTok Pte Ltd", "641", "1122", "VND")
+        self.assertIsNotNone(r_tt)
+        self.assertEqual(r_tt.code, "ONLINE_ADS")
+
 
 if __name__ == "__main__":
     unittest.main()
