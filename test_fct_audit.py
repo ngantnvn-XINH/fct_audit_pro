@@ -224,6 +224,37 @@ class TestFctAuditPro(unittest.TestCase):
             self.assertEqual(round(entries[0].so_tien_vnd), 80_000_000)
             self.assertEqual(entries[0].so_ct, "UNC01")
 
+    def test_07_many_to_one_monthly_grouped_matching(self) -> None:
+        """Kiểm thử Tầng 2: Nhiều bút toán lẻ trên sổ (3 lần chi Google Ads = 60tr) khớp gộp với 1 dòng tờ khai 01/NTNN tháng (60tr) -> Nhóm A, chỉ khoản thứ 4 vượt mức mới vào Nhóm C."""
+        from fct_ledger_scanner import FctLedgerEntry
+        from fct_rules import FCT_RULES
+        from fct_xml_parser import FctDeclContractItem
+
+        ads_rule = FCT_RULES[3]
+        entries = [
+            FctLedgerEntry("so.xlsx", datetime.date(2024, 6, 5), 2024, "UNC1", "6417", "1122", "Google Asia", "Google Ads đợt 1", "VND", 0, 20_000_000, ads_rule),
+            FctLedgerEntry("so.xlsx", datetime.date(2024, 6, 15), 2024, "UNC2", "6417", "1122", "Google Asia", "Google Ads đợt 2", "VND", 0, 20_000_000, ads_rule),
+            FctLedgerEntry("so.xlsx", datetime.date(2024, 6, 25), 2024, "UNC3", "6417", "1122", "Google Asia", "Google Ads đợt 3", "VND", 0, 20_000_000, ads_rule),
+            # Khoản bản quyền 50tr hoàn toàn không có tờ khai -> PHẢI vào Nhóm C!
+            FctLedgerEntry("so.xlsx", datetime.date(2024, 6, 28), 2024, "UNC4", "6427", "1122", "Oracle Corp", "Bản quyền software license", "USD", 0, 50_000_000, FCT_RULES[2]),
+        ]
+        decl_items = [
+            FctDeclContractItem(
+                file_name="01ntnn_06_2024.xml", mst="0100000011", ten_nnt="CTY TEST", ky_kkhai="06/2024",
+                year=2024, so_lan=0, ngay_lap=datetime.date(2024, 7, 15), ky_mode="Tháng/Kỳ",
+                noi_dung="Google Ads tháng 06/2024", ten_nganh_nghe="Quảng cáo", mst_nt="", hop_dong="GOOGLE-2024",
+                ngay_tt="2024-06-30", dt_chua_gtgt=60_000_000, dt_gtgt=66_481_994, ty_le_gtgt=5.0, thue_gtgt=3_324_100,
+                dt_tndn=63_157_895, ty_le_tndn=5.0, mien_giam_dta=0, thue_tndn=3_157_895, tong_thue=6_481_995,
+                suggested_rule=ads_rule, audit_flag="Hợp lệ", is_issue=False, suspected_diff_tax=0.0,
+            )
+        ]
+        rec_rows, summary = reconcile_fct_ledger_vs_declarations(entries, decl_items)
+        # 3 bút toán Google Ads (20tr x 3 = 60tr) khớp gộp tháng -> Nhóm A; chỉ 1 khoản Oracle 50tr vào Nhóm C!
+        self.assertEqual(summary["counts"]["A"], 3)
+        self.assertEqual(summary["counts"]["C"], 1)
+        self.assertIn("Khớp gộp tháng", rec_rows[0].group_label)
+        self.assertEqual(rec_rows[3].group, "C")
+
 
 if __name__ == "__main__":
     unittest.main()
