@@ -157,6 +157,15 @@ class TestFctAuditPro(unittest.TestCase):
             self.assertEqual(ws_cb["Q4"].value, "=O4+P4")
             self.assertEqual(ws_cb["R4"].value, "=ROUND(Q4*0.2,0)")
 
+    def test_04_knowledge_base_chapters_and_search(self) -> None:
+        """Kiểm thử Kho kiến thức pháp luật FCT tích hợp (8 chuyên đề 1998-2026 & tìm kiếm nhanh)."""
+        from fct_knowledge_base import FCT_KNOWLEDGE_CHAPTERS, search_fct_knowledge
+
+        self.assertEqual(len(FCT_KNOWLEDGE_CHAPTERS), 8)
+        self.assertGreaterEqual(len(search_fct_knowledge("48/2024")), 1)
+        self.assertGreaterEqual(len(search_fct_knowledge("DTA")), 1)
+        self.assertGreaterEqual(len(search_fct_knowledge("bản quyền")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

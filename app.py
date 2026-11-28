@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-FCT Audit Pro (v1.0) — Phần mềm chuyên dụng Kiểm tra & Đối chiếu Thuế Nhà Thầu Nước Ngoài (01/NTNN):
-- Nạp file / thư mục XML tờ khai 01/NTNN (hỗ trợ cả TT 156/2013 13 cột & TT 80/2021 15 cột, tự loại bản trùng).
-- Nạp file / thư mục Sổ kế toán (TK 331, 1122, 635, 641, 642, 627, 242, 211, 213, 156 — .xlsx/.xls/.csv).
-- So khớp chéo Sổ kế toán vs 01/NTNN, phân loại 4 nhóm A/B/C/D theo Thông tư 103/2014/TT-BTC.
-- Xuất báo cáo Excel 5 sheets cài sẵn 100% công thức động (NET/GROSS, truy thu GTGT/TNDN, phạt 20% NĐ 125, chậm nộp 0,03%/ngày).
+FCT Audit Pro (v1.1) — Phần mềm chuyên dụng Kiểm tra, Đối chiếu & Tra cứu Pháp luật Thuế Nhà Thầu Nước Ngoài (01/NTNN):
+- Tab 1: Kiểm tra & Đối chiếu 01/NTNN XML với Sổ kế toán (Nhóm A/B/C/D) & Xuất Excel 5 sheets.
+- Tab 2: Sổ tay Kiến thức Pháp luật FCT (8 chuyên đề toàn diện 1998 – 2026, có tìm kiếm nhanh).
+- Tab 3: Máy tính nhanh Thuế FCT (NET -> GROSS & GROSS theo 11 ngành nghề TT 103/2014 + Phạt 20% + Chậm nộp 0,03%/ngày).
 """
 
 from __future__ import annotations
@@ -17,25 +16,28 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Dict, List, Optional, Tuple
 
 from fct_excel_exporter import export_fct_audit_excel
+from fct_knowledge_base import FCT_KNOWLEDGE_CHAPTERS, search_fct_knowledge
 from fct_ledger_scanner import scan_fct_ledgers
 from fct_reconciler import reconcile_fct_ledger_vs_declarations
+from fct_rules import FCT_RULES, calc_fct_gross, calc_fct_net
 from fct_xml_parser import FctDeclContractItem, load_ntnn_xml_declarations
 
 
-APP_VERSION = "v1.0"
+APP_VERSION = "v1.1"
 
 
 class FctAuditProApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title(f"FCT Audit Pro — Kiểm tra & Đối chiếu Thuế Nhà Thầu Nước Ngoài (01/NTNN) - {APP_VERSION}")
-        self.root.geometry("1160x780")
-        self.root.minsize(980, 640)
+        self.root.title(f"FCT Audit Pro — Kiểm tra, Đối chiếu & Sổ tay Thuế Nhà Thầu Nước Ngoài (01/NTNN) - {APP_VERSION}")
+        self.root.geometry("1180x800")
+        self.root.minsize(1000, 660)
 
         self.xml_paths: List[str] = []
         self.ledger_paths: List[str] = []
         self.decl_items: List[FctDeclContractItem] = []
         self.dup_count: int = 0
+        self.filtered_chapters: List[Tuple[str, str, str]] = list(FCT_KNOWLEDGE_CHAPTERS)
 
         self._setup_style()
         self._build_ui()
@@ -51,34 +53,53 @@ class FctAuditProApp:
         style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
 
     def _build_ui(self) -> None:
-        top = ttk.Frame(self.root, padding=(12, 10, 12, 4))
+        top = ttk.Frame(self.root, padding=(12, 8, 12, 4))
         top.pack(fill=tk.X)
         ttk.Label(
             top,
-            text=f"FCT AUDIT PRO — KIỂM TRA & ĐỐI CHIẾU THUẾ NHÀ THẦU NƯỚC NGOÀI ({APP_VERSION})",
+            text=f"FCT AUDIT PRO — KIỂM TRA, ĐỐI CHIẾU & SỔ TAY THUẾ NHÀ THẦU NƯỚC NGOÀI ({APP_VERSION})",
             style="Header.TLabel",
         ).pack(side=tk.LEFT)
 
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=(2, 8))
+
+        self.tab_audit = ttk.Frame(self.notebook)
+        self.tab_kb = ttk.Frame(self.notebook)
+        self.tab_calc = ttk.Frame(self.notebook)
+
+        self.notebook.add(self.tab_audit, text="  1. Kiểm tra & Đối chiếu FCT  ")
+        self.notebook.add(self.tab_kb, text="  2. Sổ tay Kiến thức Pháp luật FCT (1998–2026)  ")
+        self.notebook.add(self.tab_calc, text="  3. Máy tính nhanh FCT (NET / GROSS)  ")
+
+        self._build_tab_audit(self.tab_audit)
+        self._build_tab_knowledge(self.tab_kb)
+        self._build_tab_calculator(self.tab_calc)
+
+    # =========================================================================
+    # TAB 1: KIỂM TRA & ĐỐI CHIẾU FCT
+    # =========================================================================
+    def _build_tab_audit(self, parent: ttk.Frame) -> None:
         # 1. Tờ khai 01/NTNN XML
         f1 = ttk.LabelFrame(
-            self.root,
+            parent,
             text="1. Tờ khai Thuế Nhà Thầu XML (01/NTNN — Hỗ trợ cả TT 156/2013 13 cột & TT 80/2021 15 cột, tự loại bản trùng)",
             padding=8,
         )
-        f1.pack(fill=tk.X, padx=12, pady=4)
+        f1.pack(fill=tk.X, padx=8, pady=4)
         ttk.Button(f1, text="Chọn nhiều file XML...", command=self.add_xml_files).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(f1, text="Chọn thư mục XML (quét thư mục con)...", command=self.add_xml_folder).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(f1, text="Xóa tất cả XML", command=self.clear_xml).pack(side=tk.LEFT)
         self.lbl_xml_cnt = ttk.Label(f1, text="Tờ khai 01/NTNN: 0 dòng hợp đồng", font=("Segoe UI", 9, "bold"))
         self.lbl_xml_cnt.pack(side=tk.RIGHT)
 
-        # 2. Sổ Kế Toán (TK 331, 1122, 635, 641, 642, 627, 242, 211, 213, 156...)
+        # 2. Sổ Kế Toán
         f2 = ttk.LabelFrame(
-            self.root,
+            parent,
             text="2. Sổ kế toán (TK 331, 1122, 635, 641, 642, 627, 242, 211, 213, 156...) — Quét phát hiện chi phí FCT bỏ sót",
             padding=8,
         )
-        f2.pack(fill=tk.X, padx=12, pady=4)
+        f2.pack(fill=tk.X, padx=8, pady=4)
         led_top = ttk.Frame(f2)
         led_top.pack(fill=tk.X, pady=(0, 4))
         ttk.Button(led_top, text="Chọn nhiều file (.xlsx/.xls/.csv)...", command=self.add_ledger_files).pack(side=tk.LEFT, padx=(0, 8))
@@ -96,9 +117,9 @@ class FctAuditProApp:
         self.lst_ledgers.pack(side=tk.LEFT, fill=tk.X, expand=True)
         sb_l.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # 3. Tùy chọn kiểm tra & ước tính
-        f3 = ttk.LabelFrame(self.root, text="3. Tùy chọn lọc năm, phương pháp quy đổi NET/GROSS & ngày tính chậm nộp", padding=8)
-        f3.pack(fill=tk.X, padx=12, pady=4)
+        # 3. Tùy chọn
+        f3 = ttk.LabelFrame(parent, text="3. Tùy chọn lọc năm, phương pháp quy đổi NET/GROSS & ngày tính chậm nộp", padding=8)
+        f3.pack(fill=tk.X, padx=8, pady=4)
 
         self.var_filter_yr = tk.BooleanVar(value=False)
         ttk.Checkbutton(f3, text="Chỉ kiểm tra từ năm:", variable=self.var_filter_yr, command=self._toggle_year).pack(side=tk.LEFT, padx=(0, 4))
@@ -121,8 +142,8 @@ class FctAuditProApp:
         self.var_cutoff = tk.StringVar(value=datetime.date.today().strftime("%d/%m/%Y"))
         ttk.Entry(f3, textvariable=self.var_cutoff, width=12).pack(side=tk.LEFT)
 
-        # Bảng xem trước các dòng hợp đồng 01/NTNN & cảnh báo nhanh Nhóm D
-        tbl_f = ttk.Frame(self.root, padding=(12, 4, 12, 4))
+        # Bảng xem trước 01/NTNN
+        tbl_f = ttk.Frame(parent, padding=(8, 4, 8, 4))
         tbl_f.pack(fill=tk.BOTH, expand=True)
         cols = ("file", "ky", "noi_dung", "dt_gtgt", "thue_gtgt", "dt_tndn", "thue_tndn", "flag")
         self.tree = ttk.Treeview(tbl_f, columns=cols, show="headings")
@@ -149,7 +170,7 @@ class FctAuditProApp:
         tbl_f.columnconfigure(0, weight=1)
 
         # Thanh đáy
-        bottom = ttk.Frame(self.root, padding=(12, 8, 12, 12))
+        bottom = ttk.Frame(parent, padding=(8, 6, 8, 8))
         bottom.pack(fill=tk.X)
         self.var_open_after = tk.BooleanVar(value=True)
         ttk.Checkbutton(bottom, text="Mở file Excel sau khi xuất", variable=self.var_open_after).pack(side=tk.LEFT, padx=(0, 12))
@@ -163,6 +184,167 @@ class FctAuditProApp:
         )
         self.btn_run.pack(side=tk.RIGHT)
 
+    # =========================================================================
+    # TAB 2: SỔ TAY KIẾN THỨC PHÁP LUẬT FCT (1998 – 2026)
+    # =========================================================================
+    def _build_tab_knowledge(self, parent: ttk.Frame) -> None:
+        search_bar = ttk.Frame(parent, padding=(8, 8, 8, 4))
+        search_bar.pack(fill=tk.X)
+        ttk.Label(search_bar, text="Tìm kiếm nhanh kiến thức FCT (VD: bản quyền, lãi vay, DTA, 10%, 2026, Incoterms...):").pack(side=tk.LEFT, padx=(0, 8))
+        self.var_kb_search = tk.StringVar(value="")
+        ent_s = ttk.Entry(search_bar, textvariable=self.var_kb_search, width=36)
+        ent_s.pack(side=tk.LEFT, padx=(0, 6))
+        self.var_kb_search.trace_add("write", lambda *_: self._refresh_kb_list())
+        ttk.Button(search_bar, text="Xóa lọc", command=lambda: self.var_kb_search.set("")).pack(side=tk.LEFT)
+
+        body = ttk.PanedWindow(parent, orient=tk.HORIZONTAL)
+        body.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
+
+        left_f = ttk.Frame(body, width=340)
+        self.lst_kb = tk.Listbox(left_f, font=("Segoe UI", 9, "bold"), activestyle="none", selectbackground="#1F4E78", selectforeground="white")
+        sb_kbl = ttk.Scrollbar(left_f, orient=tk.VERTICAL, command=self.lst_kb.yview)
+        self.lst_kb.configure(yscrollcommand=sb_kbl.set)
+        self.lst_kb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb_kbl.pack(side=tk.RIGHT, fill=tk.Y)
+        self.lst_kb.bind("<<ListboxSelect>>", self._on_kb_select)
+        body.add(left_f, weight=1)
+
+        right_f = ttk.Frame(body)
+        self.txt_kb = tk.Text(right_f, wrap=tk.WORD, font=("Consolas", 10), padx=12, pady=10, bg="#FAFAFA")
+        sb_kbr = ttk.Scrollbar(right_f, orient=tk.VERTICAL, command=self.txt_kb.yview)
+        self.txt_kb.configure(yscrollcommand=sb_kbr.set)
+        self.txt_kb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb_kbr.pack(side=tk.RIGHT, fill=tk.Y)
+        body.add(right_f, weight=3)
+
+        self._refresh_kb_list()
+
+    def _refresh_kb_list(self) -> None:
+        self.filtered_chapters = search_fct_knowledge(self.var_kb_search.get())
+        self.lst_kb.delete(0, tk.END)
+        for _, title, _ in self.filtered_chapters:
+            self.lst_kb.insert(tk.END, title)
+        if self.filtered_chapters:
+            self.lst_kb.selection_set(0)
+            self._show_kb_chapter(0)
+        else:
+            self.txt_kb.config(state=tk.NORMAL)
+            self.txt_kb.delete("1.0", tk.END)
+            self.txt_kb.insert("1.0", "Không tìm thấy chuyên đề khớp từ khóa.")
+            self.txt_kb.config(state=tk.DISABLED)
+
+    def _on_kb_select(self, _event: object = None) -> None:
+        sel = self.lst_kb.curselection()
+        if sel:
+            self._show_kb_chapter(sel[0])
+
+    def _show_kb_chapter(self, idx: int) -> None:
+        if 0 <= idx < len(self.filtered_chapters):
+            _, _, content = self.filtered_chapters[idx]
+            self.txt_kb.config(state=tk.NORMAL)
+            self.txt_kb.delete("1.0", tk.END)
+            self.txt_kb.insert("1.0", content.strip())
+            self.txt_kb.config(state=tk.DISABLED)
+
+    # =========================================================================
+    # TAB 3: MÁY TÍNH NHANH THUẾ FCT (NET / GROSS)
+    # =========================================================================
+    def _build_tab_calculator(self, parent: ttk.Frame) -> None:
+        inp_f = ttk.LabelFrame(parent, text="Nhập thông số giao dịch Nhà thầu nước ngoài", padding=12)
+        inp_f.pack(fill=tk.X, padx=12, pady=10)
+
+        self.calc_rules = [r for r in FCT_RULES if not r.is_exempt]
+        rule_labels = [f"{r.name} (GTGT {r.vat_rate*100:g}% | TNDN {r.cit_rate*100:g}%)" for r in self.calc_rules]
+
+        ttk.Label(inp_f, text="Ngành nghề (TT 103/2014):").grid(row=0, column=0, sticky="w", pady=4, padx=(0, 8))
+        self.var_calc_rule = tk.StringVar(value=rule_labels[3] if len(rule_labels) > 3 else rule_labels[0])
+        self.cmb_rule = ttk.Combobox(inp_f, textvariable=self.var_calc_rule, values=rule_labels, width=72, state="readonly")
+        self.cmb_rule.grid(row=0, column=1, columnspan=3, sticky="we", pady=4)
+        self.cmb_rule.bind("<<ComboboxSelected>>", self._on_calc_rule_change)
+
+        ttk.Label(inp_f, text="Giá trị thanh toán (VND):").grid(row=1, column=0, sticky="w", pady=4, padx=(0, 8))
+        self.var_calc_amt = tk.StringVar(value="100000000")
+        ttk.Entry(inp_f, textvariable=self.var_calc_amt, width=22).grid(row=1, column=1, sticky="w", pady=4)
+
+        ttk.Label(inp_f, text="Loại hợp đồng:").grid(row=1, column=2, sticky="e", pady=4, padx=(12, 8))
+        self.var_calc_mode = tk.StringVar(value="NET")
+        m_f = ttk.Frame(inp_f)
+        m_f.grid(row=1, column=3, sticky="w")
+        ttk.Radiobutton(m_f, text="NET (Bên VN chịu thuế)", variable=self.var_calc_mode, value="NET").pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Radiobutton(m_f, text="GROSS (Đã gồm thuế)", variable=self.var_calc_mode, value="GROSS").pack(side=tk.LEFT)
+
+        ttk.Label(inp_f, text="Tỷ lệ % GTGT (có thể sửa):").grid(row=2, column=0, sticky="w", pady=4, padx=(0, 8))
+        self.var_calc_vat = tk.StringVar(value="5")
+        ttk.Entry(inp_f, textvariable=self.var_calc_vat, width=10).grid(row=2, column=1, sticky="w", pady=4)
+
+        ttk.Label(inp_f, text="Tỷ lệ % TNDN (có thể sửa):").grid(row=2, column=2, sticky="e", pady=4, padx=(12, 8))
+        self.var_calc_cit = tk.StringVar(value="5")
+        ttk.Entry(inp_f, textvariable=self.var_calc_cit, width=10).grid(row=2, column=3, sticky="w", pady=4)
+
+        ttk.Label(inp_f, text="Số ngày chậm nộp (nếu có):").grid(row=3, column=0, sticky="w", pady=4, padx=(0, 8))
+        self.var_calc_days = tk.StringVar(value="0")
+        ttk.Entry(inp_f, textvariable=self.var_calc_days, width=10).grid(row=3, column=1, sticky="w", pady=4)
+
+        ttk.Button(inp_f, text="TÍNH THUẾ FCT NGAY", style="Primary.TButton", command=self._run_quick_calc).grid(row=3, column=3, sticky="e", pady=6)
+
+        res_f = ttk.LabelFrame(parent, text="Kết quả tính thuế FCT & Chế tài tham chiếu", padding=12)
+        res_f.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 10))
+        self.txt_calc_res = tk.Text(res_f, font=("Consolas", 11), bg="#FAFAFA", padx=12, pady=10, height=16)
+        self.txt_calc_res.pack(fill=tk.BOTH, expand=True)
+        self._on_calc_rule_change()
+        self._run_quick_calc()
+
+    def _on_calc_rule_change(self, _event: object = None) -> None:
+        idx = self.cmb_rule.current()
+        if 0 <= idx < len(self.calc_rules):
+            r = self.calc_rules[idx]
+            self.var_calc_vat.set(f"{r.vat_rate * 100:g}")
+            self.var_calc_cit.set(f"{r.cit_rate * 100:g}")
+
+    def _run_quick_calc(self) -> None:
+        try:
+            amt = float(self.var_calc_amt.get().replace(",", "").replace(".", "").strip() or "0")
+            vr = float(self.var_calc_vat.get().replace(",", ".").strip() or "0") / 100.0
+            cr = float(self.var_calc_cit.get().replace(",", ".").strip() or "0") / 100.0
+            days = int(float(self.var_calc_days.get().strip() or "0"))
+        except ValueError:
+            messagebox.showwarning("Chú ý", "Vui lòng nhập số hợp lệ.")
+            return
+        mode = self.var_calc_mode.get()
+        if mode == "NET":
+            dt_g, th_g, dt_t, th_t, tot = calc_fct_net(amt, vr, cr)
+        else:
+            dt_g, th_g, dt_t, th_t, tot = calc_fct_gross(amt, vr, cr)
+        pen20 = round(tot * 0.20)
+        late = round(tot * 0.0003 * max(0, days))
+        idx = self.cmb_rule.current()
+        rule_basis = self.calc_rules[idx].legal_basis if 0 <= idx < len(self.calc_rules) else "TT 103/2014/TT-BTC"
+
+        out = (
+            f"=== KẾT QUẢ TÍNH THUẾ NHÀ THẦU ({mode}) ===\n"
+            f"• Giá trị hợp đồng đầu vào : {amt:>18,.0f} đ\n"
+            f"• Tỷ lệ áp dụng            : GTGT {vr*100:g}%  |  TNDN {cr*100:g}%\n"
+            f"------------------------------------------------------\n"
+            f"1. Doanh thu tính thuế TNDN: {dt_t:>18,.0f} đ\n"
+            f"2. Thuế TNDN nhà thầu      : {th_t:>18,.0f} đ\n"
+            f"3. Doanh thu tính thuế GTGT: {dt_g:>18,.0f} đ\n"
+            f"4. Thuế GTGT nhà thầu      : {th_g:>18,.0f} đ\n"
+            f"======================================================\n"
+            f"5. TỔNG THUẾ FCT PHẢI NỘP  : {tot:>18,.0f} đ\n"
+            f"------------------------------------------------------\n"
+            f"• Phạt khai sai 20% (Đ16 NĐ 125/2020)     : {pen20:>15,.0f} đ\n"
+            f"• Tiền chậm nộp 0,03%/ngày ({days} ngày)   : {late:>15,.0f} đ\n"
+            f"• Tổng truy thu + phạt + chậm nộp         : {tot + pen20 + late:>15,.0f} đ\n\n"
+            f"Căn cứ pháp lý: {rule_basis}"
+        )
+        self.txt_calc_res.config(state=tk.NORMAL)
+        self.txt_calc_res.delete("1.0", tk.END)
+        self.txt_calc_res.insert("1.0", out)
+        self.txt_calc_res.config(state=tk.DISABLED)
+
+    # =========================================================================
+    # LOGIC XỬ LÝ TAB 1
+    # =========================================================================
     def _toggle_year(self) -> None:
         st = tk.NORMAL if self.var_filter_yr.get() else tk.DISABLED
         self.ent_y_from.config(state=st)
