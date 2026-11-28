@@ -1,0 +1,162 @@
+# -*- coding: utf-8 -*-
+"""Bộ unit test kiểm chứng toàn diện cho FCT Audit Pro (v1.0) — 100% dữ liệu giả lập ẩn danh."""
+
+from __future__ import annotations
+
+import datetime
+import os
+import tempfile
+import unittest
+
+import openpyxl
+
+from fct_excel_exporter import export_fct_audit_excel
+from fct_ledger_scanner import scan_fct_ledgers
+from fct_reconciler import reconcile_fct_ledger_vs_declarations
+from fct_rules import calc_fct_gross, calc_fct_net, classify_fct_transaction
+from fct_xml_parser import load_ntnn_xml_declarations
+
+
+class TestFctAuditPro(unittest.TestCase):
+    def test_01_net_and_gross_formulas_tt103(self) -> None:
+        """Kiểm thử công thức quy đổi NET->GROSS và GROSS chuẩn Điều 12, 13 TT 103/2014."""
+        # Ví dụ chuẩn TT103: NET 100,000,000 dịch vụ 5% GTGT + 5% TNDN
+        dt_g, th_g, dt_t, th_t, tot = calc_fct_net(100_000_000, 0.05, 0.05)
+        self.assertEqual(dt_t, 105_263_158)
+        self.assertEqual(th_t, 5_263_158)
+        self.assertEqual(dt_g, 110_803_324)
+        self.assertEqual(th_g, 5_540_166)
+        self.assertEqual(tot, 10_803_324)
+
+        # GROSS 100,000,000 dịch vụ 5% GTGT + 5% TNDN
+        dt_g2, th_g2, dt_t2, th_t2, tot2 = calc_fct_gross(100_000_000, 0.05, 0.05)
+        self.assertEqual(dt_g2, 100_000_000)
+        self.assertEqual(th_g2, 5_000_000)
+        self.assertEqual(dt_t2, 95_000_000)
+        self.assertEqual(th_t2, 4_750_000)
+        self.assertEqual(tot2, 9_750_000)
+
+        # Bản quyền phần mềm (0% GTGT, 10% TNDN) NET 90,000,000 -> DT TNDN = 100,000,000, TNDN = 10,000,000
+        _, th_g3, dt_t3, th_t3, tot3 = calc_fct_net(90_000_000, 0.0, 0.10)
+        self.assertEqual(th_g3, 0)
+        self.assertEqual(dt_t3, 100_000_000)
+        self.assertEqual(th_t3, 10_000_000)
+        self.assertEqual(tot3, 10_000_000)
+
+    def test_02_classify_fct_ledger_rules(self) -> None:
+        """Kiểm thử nhận diện tự động 5 nhóm điển hình: Lãi vay NN, Bản quyền, Google Ads, Incoterms DDP, Incoterms FOB miễn."""
+        r_int = classify_fct_transaction("Trả lãi vay nước ngoài USD", "Parent Pte Ltd", "635", "1122", "USD")
+        self.assertIsNotNone(r_int)
+        self.assertEqual((r_int.vat_rate, r_int.cit_rate), (0.0, 0.05))
+
+        r_roy = classify_fct_transaction("Mua license phần mềm ERP", "Vendor Corp", "642", "331", "USD")
+        self.assertIsNotNone(r_roy)
+        self.assertEqual((r_roy.vat_rate, r_roy.cit_rate), (0.0, 0.10))
+
+        r_ads = classify_fct_transaction("Thanh toán phí quảng cáo Google Ads", "Google Asia", "641", "1122", "VND")
+        self.assertIsNotNone(r_ads)
+        self.assertEqual((r_ads.vat_rate, r_ads.cit_rate), (0.05, 0.05))
+
+        r_ddp = classify_fct_transaction("Nhập khẩu hàng hóa điều kiện DDP giao tại kho", "Supplier JP", "156", "331", "USD")
+        self.assertIsNotNone(r_ddp)
+        self.assertEqual((r_ddp.vat_rate, r_ddp.cit_rate), (0.0, 0.01))
+
+        r_fob = classify_fct_transaction("Nhập khẩu hàng hóa FOB Shanghai", "Exporter CN", "156", "331", "USD")
+        self.assertIsNotNone(r_fob)
+        self.assertTrue(r_fob.is_exempt)
+
+    def test_03_end_to_end_reconcile_and_excel_export(self) -> None:
+        """Kiểm thử toàn trình: đọc XML 01/NTNN + quét Sổ kế toán + phân loại Nhóm A/B/C/D + xuất Excel 5 sheets."""
+        xml_ntnn = """<?xml version="1.0" encoding="UTF-8"?>
+<HSoThueDTu>
+  <HSoKhaiThue>
+    <TTinChung>
+      <TTinTKhaiThue>
+        <TKhaiThue>
+          <maTKhai>01/NTNN</maTKhai>
+          <tenTKhai>Tờ khai thuế nhà thầu nước ngoài</tenTKhai>
+          <moTaBMau>(Ban hành kèm theo Thông tư số 103/2014/TT-BTC)</moTaBMau>
+          <soLan>0</soLan>
+          <ngayLapTKhai>2024-06-20</ngayLapTKhai>
+          <KyKKhaiThue>
+            <kieuKy>D</kieuKy>
+            <kyKKhai>15/06/2024</kyKKhai>
+            <kyKKhaiTuNgay>2024-06-15</kyKKhaiTuNgay>
+            <kyKKhaiDenNgay>2024-06-15</kyKKhaiDenNgay>
+          </KyKKhaiThue>
+        </TKhaiThue>
+        <NNT>
+          <mst>0100000088</mst>
+          <tenNNT>Cong ty Test FCT</tenNNT>
+        </NNT>
+      </TTinTKhaiThue>
+    </TTinChung>
+    <CTieuTKhaiChinh>
+      <CTietTKhaiChinh>
+        <ct1>Consulting Service - Expert Asia Ltd</ct1>
+        <ct2>9900000001</ct2>
+        <ct3>HD-CONSULT-2024</ct3>
+        <ct4>100000000</ct4>
+        <ct5>2024-06-15</ct5>
+        <ct6>110803324</ct6>
+        <ct7>5</ct7>
+        <ct8>5540166</ct8>
+        <ct9>105263158</ct9>
+        <ct10>5</ct10>
+        <ct11>0</ct11>
+        <ct12>5263158</ct12>
+        <ct13>10803324</ct13>
+      </CTietTKhaiChinh>
+    </CTieuTKhaiChinh>
+  </HSoKhaiThue>
+</HSoThueDTu>"""
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xml_p = os.path.join(tmpdir, "ntnn_2024_06.xml")
+            with open(xml_p, "w", encoding="utf-8") as f:
+                f.write(xml_ntnn)
+
+            led_p = os.path.join(tmpdir, "SoChiTiet_2024.xlsx")
+            wb_l = openpyxl.Workbook()
+            ws_l = wb_l.active
+            ws_l.append(["Ngày CT", "Số CT", "TK Nợ", "TK Có", "Đối tượng", "Diễn giải", "Loại tiền", "Số tiền"])
+            # 1. Nhóm A: Khớp với tờ khai 01/NTNN 100tr Consulting
+            ws_l.append(["15/06/2024", "UNC01", "6427", "1122", "Expert Asia Ltd", "Thanh toán phí Consulting HD-CONSULT-2024", "USD", 100_000_000])
+            # 2. Nhóm B: Miễn thuế FOB
+            ws_l.append(["20/06/2024", "UNC02", "156", "331", "Factory CN", "Nhập khẩu hàng hóa FOB Shanghai", "USD", 500_000_000])
+            # 3. Nhóm C: Bỏ sót chưa kê khai Google Ads 50tr!
+            ws_l.append(["25/06/2024", "UNC03", "6417", "1122", "Google Asia Pacific", "Thanh toán phí quảng cáo Google Ads tháng 6", "VND", 50_000_000])
+            # 4. Nhóm C: Bỏ sót bản quyền phần mềm 90tr (10% TNDN)!
+            ws_l.append(["28/06/2024", "UNC04", "6427", "331", "Oracle Corp", "Mua bản quyền software license 2024", "USD", 90_000_000])
+            wb_l.save(led_p)
+
+            _, decl_items, dup_c = load_ntnn_xml_declarations([xml_p])
+            self.assertEqual(len(decl_items), 1)
+            self.assertEqual(dup_c, 0)
+            self.assertFalse(decl_items[0].is_issue)
+
+            led_entries = scan_fct_ledgers([led_p])
+            self.assertEqual(len(led_entries), 4)
+
+            rec_rows, summary = reconcile_fct_ledger_vs_declarations(
+                led_entries, decl_items, default_contract_mode="NET", cutoff_date=datetime.date(2024, 12, 31)
+            )
+            self.assertEqual(summary["counts"]["A"], 1)
+            self.assertEqual(summary["counts"]["B"], 1)
+            self.assertEqual(summary["counts"]["C"], 2)
+            self.assertGreater(summary["tot_c_tax"], 15_000_000)
+
+            out_x = os.path.join(tmpdir, "BaoCao_FCT.xlsx")
+            export_fct_audit_excel(out_x, decl_items, rec_rows, summary, dup_decl_count=dup_c)
+            wb_out = openpyxl.load_workbook(out_x, data_only=False)
+            for s in ("TongHop_KiemTra_FCT", "KiemTra_ToKhai_01NTNN", "CanhBao_BoSot_SoKeToan", "DoiChieu_So_vs_ToKhai", "Bang_TyLe_TT103"):
+                self.assertIn(s, wb_out.sheetnames)
+            # Kiểm tra công thức động trên CanhBao_BoSot_SoKeToan
+            ws_cb = wb_out["CanhBao_BoSot_SoKeToan"]
+            self.assertIn('IF(K4<>"C"', str(ws_cb["O4"].value))
+            self.assertEqual(ws_cb["Q4"].value, "=O4+P4")
+            self.assertEqual(ws_cb["R4"].value, "=ROUND(Q4*0.2,0)")
+
+
+if __name__ == "__main__":
+    unittest.main()
