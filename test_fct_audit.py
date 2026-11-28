@@ -193,6 +193,37 @@ class TestFctAuditPro(unittest.TestCase):
             self.assertIn("CanhBao_BoSot_SoKeToan", wb.sheetnames)
             self.assertNotIn("\x0b", str(wb["CanhBao_BoSot_SoKeToan"]["G2"].value))
 
+    def test_06_no_double_count_across_331_642_1122(self) -> None:
+        """Kiểm thử chống nhân đôi số tiền nghi vấn khi sổ có cả hạch toán chi phí (Nợ 642/Có 331) và thanh toán (Nợ 331/Có 1122), hoặc trùng chứng từ trên nhiều sheet."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p = os.path.join(tmpdir, "SoKeToan_2024.xlsx")
+            wb = openpyxl.Workbook()
+            # Sheet 1: Sổ chi tiết 642
+            ws1 = wb.active
+            ws1.title = "TK642"
+            ws1.append(["Ngày CT", "Số CT", "TK Nợ", "TK Có", "Đối tượng", "Diễn giải", "Phát sinh Nợ", "Phát sinh Có"])
+            ws1.append(["10/05/2024", "HD01", "6427", "331", "Cloud Vendor Pte Ltd", "Thuê máy chủ AWS tháng 5", 80_000_000, 0])
+            ws1.append(["31/05/2024", "KC01", "911", "6427", "", "Kết chuyển chi phí AWS", 0, 80_000_000])
+
+            # Sheet 2: Sổ chi tiết 331 (có CẢ dòng Có 331 ghi nhận công nợ VÀ dòng Nợ 331 thanh toán UNC!)
+            ws2 = wb.create_sheet("TK331")
+            ws2.append(["Ngày CT", "Số CT", "TK Nợ", "TK Có", "Đối tượng", "Diễn giải", "Phát sinh Nợ", "Phát sinh Có"])
+            ws2.append(["10/05/2024", "HD01", "331", "6427", "Cloud Vendor Pte Ltd", "Thuê máy chủ AWS tháng 5", 0, 80_000_000])
+            ws2.append(["15/05/2024", "UNC01", "331", "1122", "Cloud Vendor Pte Ltd", "Thanh toán tiền thuê máy chủ AWS tháng 5", 80_000_000, 0])
+
+            # Sheet 3: Sổ tiền gửi 1122 (có dòng chi UNC01 trùng và 1 dòng thu tiền không phải chi FCT)
+            ws3 = wb.create_sheet("TK1122")
+            ws3.append(["Ngày CT", "Số CT", "TK Nợ", "TK Có", "Đối tượng", "Diễn giải", "Phát sinh Nợ", "Phát sinh Có"])
+            ws3.append(["15/05/2024", "UNC01", "1122", "331", "Cloud Vendor Pte Ltd", "Thanh toán tiền thuê máy chủ AWS tháng 5", 0, 80_000_000])
+            ws3.append(["12/05/2024", "BC01", "1122", "131", "Foreign Buyer Ltd", "Thu tiền khách hàng nước ngoài AWS", 200_000_000, 0])
+            wb.save(p)
+
+            entries = scan_fct_ledgers([p])
+            # Cả 3 sheet cho 1 giao dịch AWS 80tr chỉ được giữ ĐÚNG 1 dòng 80tr (không nhân đôi thành 160tr hay 240tr; bỏ dòng thu tiền 200tr)!
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(round(entries[0].so_tien_vnd), 80_000_000)
+            self.assertEqual(entries[0].so_ct, "UNC01")
+
 
 if __name__ == "__main__":
     unittest.main()

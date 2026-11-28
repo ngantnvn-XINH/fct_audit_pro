@@ -201,18 +201,57 @@ def scan_fct_ledgers(
 
                 ps_no = abs(_to_float(_g(row, "ps_no")))
                 ps_co = abs(_to_float(_g(row, "ps_co")))
-                so_tien = abs(_to_float(_g(row, "so_tien"))) or max(ps_no, ps_co)
+                so_tien_raw = abs(_to_float(_g(row, "so_tien")))
+
+                # LỚP 1: Chống nhân đôi theo đúng chiều kế toán (Sổ chi tiết 1 tài khoản / NKC)
+                # - Nếu có cả 2 cột Phát sinh Nợ & Phát sinh Có:
+                #   * Sổ tiền 1122: chỉ lấy chiều CHI TIỀN RA (Có 1122 -> ps_co > 0), bỏ chiều thu tiền vào (Nợ 1122).
+                #   * Sổ chi phí / tài sản (635,641,642,627,242,211,213,156): chỉ lấy chiều GHI TĂNG (Nợ -> ps_no > 0), bỏ kết chuyển/giảm.
+                #   * Sổ công nợ 331: phân biệt dòng Thanh toán (Nợ 331 / Có 112x,111x) vs dòng Ghi nhận công nợ (Có 331 / Nợ 6xx,2xx).
+                sname_l = (_sname or "").lower()
+                fp_l = os.path.basename(fp).lower()
+                is_1122_sheet = ("1122" in sname_l or "1122" in fp_l or tk_no.startswith("1122")) and not tk_no.startswith("331")
+                is_331_sheet = ("331" in sname_l or "331" in fp_l) and not tk_no.startswith(("635", "641", "642", "627", "242", "211", "213", "156"))
+                is_exp_sheet = tk_no.startswith(("635", "641", "642", "627", "242", "211", "213", "156"))
+
+                if ps_no > 0 or ps_co > 0:
+                    if is_1122_sheet and not tk_co.startswith("1122"):
+                        # Trên Sổ chi tiết 1122: cột TK là 1122 (hoặc TK đối ứng là 331/642), chiều chi tiền là ps_co > 0
+                        if ps_co <= 0:
+                            continue
+                        so_tien = ps_co
+                    elif is_exp_sheet and ps_no == 0 and ps_co > 0:
+                        # Bỏ chiều Có chi phí (kết chuyển/điều chỉnh giảm)
+                        continue
+                    elif is_331_sheet and ps_no > 0 and ps_co == 0:
+                        so_tien = ps_no
+                    elif is_331_sheet and ps_co > 0 and ps_no == 0:
+                        so_tien = ps_co
+                    else:
+                        so_tien = max(ps_no, ps_co)
+                else:
+                    so_tien = so_tien_raw
+
                 if so_tien <= 0:
                     continue
+
+                # Chuẩn hóa lại cặp (tk_no, tk_co) nếu là Sổ chi tiết 1 TK (cột TK đối ứng nằm ở tk_co)
+                eff_tk_no, eff_tk_co = tk_no, tk_co
+                if is_331_sheet and ps_co > 0 and ps_no == 0 and tk_no.startswith("331") and tk_co:
+                    # Trên Sổ 331 dòng Có 331 đối ứng 642 -> thực chất là Nợ 642 / Có 331
+                    eff_tk_no, eff_tk_co = tk_co, tk_no
+                elif is_1122_sheet and ps_co > 0 and ps_no == 0 and tk_no.startswith("1122") and tk_co:
+                    # Trên Sổ 1122 dòng Có 1122 đối ứng 331 -> thực chất là Nợ 331 / Có 1122
+                    eff_tk_no, eff_tk_co = tk_co, tk_no
 
                 loai_tien = _clean_text(_g(row, "loai_tien")).upper()
                 nguyen_te = abs(_to_float(_g(row, "nguyen_te")))
 
                 # Lọc chỉ giữ bút toán liên quan tài khoản nhạy cảm (hoặc khi sổ không có cột TK thì quét theo từ khóa)
-                if (tk_no or tk_co) and not _is_sensitive_account(tk_no, tk_co):
+                if (eff_tk_no or eff_tk_co) and not _is_sensitive_account(eff_tk_no, eff_tk_co):
                     continue
 
-                rule = classify_fct_transaction(dien_giai, doi_tuong, tk_no, tk_co, loai_tien)
+                rule = classify_fct_transaction(dien_giai, doi_tuong, eff_tk_no, eff_tk_co, loai_tien)
                 if rule is None:
                     continue
 
@@ -229,8 +268,8 @@ def scan_fct_ledgers(
                         ngay_ct=ngay_ct,
                         year=yr,
                         so_ct=_clean_text(_g(row, "so_ct")),
-                        tk_no=tk_no,
-                        tk_co=tk_co,
+                        tk_no=eff_tk_no,
+                        tk_co=eff_tk_co,
                         doi_tuong=doi_tuong,
                         dien_giai=dien_giai,
                         loai_tien=loai_tien or "VND",
@@ -239,4 +278,73 @@ def scan_fct_ledgers(
                         rule=rule,
                     )
                 )
-    return entries
+
+    return _deduplicate_fct_ledger_entries(entries)
+
+
+def _is_payment_entry(e: FctLedgerEntry) -> bool:
+    """Dòng thanh toán công nợ (Nợ 331 / Có 112x, 111x) — thời điểm phát sinh nghĩa vụ FCT theo TT 103."""
+    return e.tk_no.startswith("331") and e.tk_co.startswith(("111", "112", "341"))
+
+
+def _is_accrual_331_entry(e: FctLedgerEntry) -> bool:
+    """Dòng ghi nhận chi phí/tài sản qua công nợ (Nợ 6xx, 2xx, 15x / Có 331)."""
+    return e.tk_co.startswith("331") and not e.tk_no.startswith("331")
+
+
+def _deduplicate_fct_ledger_entries(entries: List[FctLedgerEntry]) -> List[FctLedgerEntry]:
+    """
+    Khử trùng 2 lớp để tuyệt đối KHÔNG nhân đôi số tiền nghi vấn FCT:
+    - Lớp 2: Cùng chứng từ (ngày CT, số CT, số tiền VND làm tròn) xuất hiện trên nhiều sổ/sheet -> chỉ giữ 1 bản.
+    - Lớp 3: Cặp bút toán Ghi nhận chi phí (Nợ 6xx/2xx - Có 331) & Thanh toán công nợ (Nợ 331 - Có 112x/111x)
+      có cùng đối tượng (hoặc cùng diễn giải) & khớp số tiền (sai số tỷ giá <= 2%) trong vòng 60 ngày
+      -> chỉ giữ 01 dòng Thanh toán (đúng thời điểm phát sinh nghĩa vụ FCT theo TT 103/2014).
+    """
+    if not entries:
+        return []
+
+    # Lớp 2: Khử trùng exact theo chứng từ
+    seen_voucher: set[tuple] = set()
+    uniq: List[FctLedgerEntry] = []
+    for e in entries:
+        amt_r = round(e.so_tien_vnd)
+        so_ct_k = e.so_ct.strip().upper()
+        if so_ct_k:
+            v_key = (e.ngay_ct, so_ct_k, amt_r)
+        else:
+            v_key = (e.ngay_ct, e.doi_tuong.strip().lower(), e.dien_giai.strip().lower(), amt_r)
+        if v_key in seen_voucher:
+            continue
+        seen_voucher.add(v_key)
+        uniq.append(e)
+
+    # Lớp 3: Loại dòng hạch toán chi phí (Có 331) đã có dòng thanh toán tương ứng (Nợ 331 / Có 112x)
+    payment_indices = [i for i, e in enumerate(uniq) if _is_payment_entry(e)]
+    used_pay: set[int] = set()
+    drop_accrual: set[int] = set()
+
+    for i, acc in enumerate(uniq):
+        if not _is_accrual_331_entry(acc):
+            continue
+        acc_partner = acc.doi_tuong.strip().lower()
+        for p_idx in payment_indices:
+            if p_idx in used_pay:
+                continue
+            pay = uniq[p_idx]
+            # Kiểm tra chênh lệch số tiền (cho phép sai số tỷ giá tối đa 2%)
+            rel_diff = abs(acc.so_tien_vnd - pay.so_tien_vnd) / max(acc.so_tien_vnd, pay.so_tien_vnd, 1.0)
+            if rel_diff > 0.02:
+                continue
+            # Kiểm tra khoảng thời gian (thanh toán sau hoặc cùng kỳ <= 60 ngày)
+            if acc.ngay_ct and pay.ngay_ct and abs((pay.ngay_ct - acc.ngay_ct).days) > 60:
+                continue
+            # Kiểm tra đối tượng (nếu cả 2 đều có tên đối tượng thì phải khớp)
+            pay_partner = pay.doi_tuong.strip().lower()
+            if acc_partner and pay_partner and acc_partner != pay_partner and (acc_partner not in pay_partner) and (pay_partner not in acc_partner):
+                continue
+            # Khớp cặp Chi phí <-> Thanh toán: giữ dòng Thanh toán, bỏ dòng Ghi nhận công nợ!
+            used_pay.add(p_idx)
+            drop_accrual.add(i)
+            break
+
+    return [e for i, e in enumerate(uniq) if i not in drop_accrual]
