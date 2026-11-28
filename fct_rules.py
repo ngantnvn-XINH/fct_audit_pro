@@ -235,34 +235,107 @@ def _kw_match(kw: str, txt: str) -> bool:
     return kw in txt
 
 
+_VIETNAMESE_DIACRITICS_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]"
+)
+
 _DOMESTIC_PARTNER_HINTS = (
-    "công ty tnhh", "cong ty tnhh", "cty tnhh",
-    "công ty cp", "cong ty cp", "công ty cổ phần", "cong ty co phan", "cty cp",
-    "dntn", "doanh nghiệp tư nhân", "hộ kinh doanh", "ho kinh doanh",
-    "nhà hàng", "nha hang", "khách sạn", "khach san", "siêu thị",
-    "misa", "viettel", "vnpt", "fpt", "mobifone", "bkav", "vnpost",
+    # Loại hình doanh nghiệp / tổ chức Việt Nam (có dấu & không dấu)
+    "công ty", "cong ty", "cty", "tnhh", "cổ phần", "co phan", "ctcp", "jsc", "mtv",
+    "dntn", "doanh nghiệp tư nhân", "doanh nghiep tu nhan",
+    "hộ kinh doanh", "ho kinh doanh", "hkd",
+    "chi nhánh", "chi nhanh", "vpđd", "vpdd", "văn phòng đại diện", "van phong dai dien",
+    "hợp tác xã", "hop tac xa", "htx", "tập đoàn", "tap doan", "tổng công ty", "tong cong ty",
+    "ngân hàng", "ngan hang", "trung tâm", "trung tam", "bệnh viện", "benh vien",
+    "nhà hàng", "nha hang", "khách sạn", "khach san", "siêu thị", "sieu thi",
+    "cửa hàng", "cua hang", "ubnd",
+    # Tên quốc gia & địa danh Việt Nam (kể cả công ty VN đặt tên tiếng Anh như "ABC Vietnam Co., Ltd")
+    "việt nam", "viet nam", "vietnam", "(vn)", "-vn", "vn",
+    "hà nội", "ha noi", "hanoi", "hồ chí minh", "ho chi minh", "tphcm", "tp.hcm", "hcm",
+    "sài gòn", "sai gon", "saigon", "đà nẵng", "da nang", "danang",
+    "hải phòng", "hai phong", "cần thơ", "can tho", "bình dương", "binh duong",
+    "đồng nai", "dong nai", "bắc ninh", "bac ninh", "long an", "hưng yên", "hung yen",
+    "hải dương", "hai duong", "quảng ninh", "quang ninh", "vũng tàu", "vung tau",
+    "khánh hòa", "khanh hoa", "nha trang", "thanh hóa", "thanh hoa", "nghệ an", "nghe an",
+    # Nhà cung cấp / ngân hàng / nền tảng nội địa phổ biến viết không dấu
+    "misa", "viettel", "vnpt", "fpt", "mobifone", "vinaphone", "bkav", "vnpost",
+    "mat bao", "pavietnam", "cmc", "vng", "zalo", "vnpay", "momo",
+    "vietcombank", "techcombank", "vietinbank", "bidv", "agribank", "vpbank",
+    "mbbank", "mb bank", "acb", "sacombank", "tpbank", "shb", "hdbank", "vib", "ocb",
+    "seabank", "eximbank", "grab", "shopee", "lazada", "tiki", "ghn", "ghtk",
+    "cleverads", "novaon", "haravan", "kiotviet", "vietjet", "bamboo airways",
+)
+
+_VIETNAMESE_SURNAMES_PREFIX = (
+    "nguyen ", "tran ", "le ", "pham ", "hoang ", "huynh ", "phan ", "vu ", "vo ",
+    "dang ", "bui ", "do ", "ho ", "ngo ", "duong ", "ly ", "dinh ", "trinh ",
+    "truong ", "doan ", "dao ", "mai ", "luong ", "chu ", "ong ", "ba ", "anh ", "chi ",
 )
 
 _DOMESTIC_EXPENSE_HINTS = (
     "ăn uống", "an uong", "tiếp khách", "tiep khach", "cơm trưa", "nước uống",
     "đạo cụ", "dao cu", "props", "văn phòng phẩm", "in ấn", "photo",
     "tiền điện", "tiền nước", "cước điện thoại", "taxi", "xăng xe", "đổ xăng",
+    "lương nhân viên", "bảo hiểm xã hội", "bhxh", "thuế môn bài", "lệ phí môn bài",
 )
 
 _FOREIGN_ENTITY_HINTS = (
-    "pte. ltd", "pte ltd", "limited", "ltd", "inc.", "inc", "corp.", "corp",
-    "gmbh", "llc", "co., ltd", "singapore", "ireland", "japan", "korea",
-    "hong kong", "usa", "uk", "nước ngoài", "nuoc ngoai", "offshore",
-    "asia pacific", "bytedance", "meta platforms", "google asia", "google ireland",
-    "amazon web services", "microsoft regional", "oracle", "sap ", "adobe", "atlassian",
+    "pte. ltd", "pte ltd", "pte.", "limited", "ltd", "inc.", "inc", "corp.", "corp",
+    "gmbh", "llc", "co., ltd", "co.,ltd", "co. ltd", "sdn bhd", "s.a.", "b.v.", "n.v.", "ag",
+    "singapore", "ireland", "japan", "korea", "hong kong", "usa", "uk", "germany",
+    "france", "china", "taiwan", "thailand", "malaysia", "australia", "switzerland", "netherlands",
+    "nước ngoài", "nuoc ngoai", "nhà thầu nước ngoài", "offshore", "foreign",
+    "asia pacific", "bytedance", "meta platforms", "google asia", "google ireland", "google llc",
+    "amazon web services", "microsoft regional", "oracle", "sap", "adobe", "atlassian",
+    "tiktok pte", "facebook ireland", "linkedin ireland",
 )
 
 _GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED = (
-    "google ads", "google asia", "google ireland", "facebook ads", "meta platforms",
-    "meta ireland", "tiktok ads", "tiktok pte", "aws", "amazon web services",
-    "azure", "cloudflare", "openai", "chatgpt", "zoom", "canva", "slack",
-    "salesforce", "github", "dropbox", "oracle", "sap", "adobe", "autodesk", "atlassian",
+    "google ads", "google asia", "google ireland", "google llc",
+    "facebook ads", "facebook ireland", "meta platforms", "meta ireland",
+    "tiktok ads", "tiktok pte", "bytedance", "youtube ads", "linkedin ireland",
+    "aws", "amazon web services", "azure", "cloudflare", "openai", "chatgpt",
+    "zoom", "canva", "slack", "salesforce", "github", "dropbox",
+    "oracle", "sap", "adobe", "autodesk", "atlassian",
 )
+
+_PARTNER_CODE_ONLY_RE = re.compile(r"^[a-z0-9_\-./]{1,14}$", re.IGNORECASE)
+
+
+def _looks_like_partner_code(partner: str) -> bool:
+    """Kiểm tra xem chuỗi partner chỉ là mã đối tượng (VD: NCC01, 331001, KH-05) thay vì tên đầy đủ."""
+    s = (partner or "").strip()
+    if not s:
+        return True
+    if " " not in s and _PARTNER_CODE_ONLY_RE.match(s):
+        # Nếu là tên thương hiệu toàn cầu viết liền (google, meta, aws, zoom...) thì KHÔNG coi là mã
+        if any(_kw_match(w, s.lower()) for w in _GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED):
+            return False
+        return True
+    return False
+
+
+def is_domestic_vietnamese_partner(partner: str) -> bool:
+    """
+    Xác định chắc chắn đối tượng là Nhà cung cấp / Cá nhân nội địa Việt Nam (KHÔNG phải nhà thầu nước ngoài).
+    Nguyên tắc:
+      1. Nếu ghi rõ 'nước ngoài' / 'foreign' / 'offshore' -> KHÔNG phải nội địa.
+      2. Nếu tên đối tượng chứa dấu tiếng Việt -> 100% tổ chức/cá nhân nội địa VN.
+      3. Nếu tên đối tượng chứa dấu hiệu pháp nhân/địa danh VN (TNHH, CP, JSC, Vietnam, VN, Hà Nội, HCM, MISA, FPT...) -> nội địa VN.
+      4. Nếu tên đối tượng bắt đầu bằng họ người Việt không dấu (Nguyen, Tran, Le...) -> cá nhân VN (TNCN, không phải FCT).
+    """
+    p = (partner or "").strip().lower()
+    if not p or _looks_like_partner_code(p):
+        return False
+    if any(k in p for k in ("nước ngoài", "nuoc ngoai", "offshore", "foreign")):
+        return False
+    if _VIETNAMESE_DIACRITICS_RE.search(p):
+        return True
+    if any(_kw_match(w, p) for w in _DOMESTIC_PARTNER_HINTS):
+        return True
+    if any(p.startswith(prefix) for prefix in _VIETNAMESE_SURNAMES_PREFIX):
+        return True
+    return False
 
 
 def classify_fct_transaction(
@@ -274,8 +347,11 @@ def classify_fct_transaction(
 ) -> Optional[FctCategoryRule]:
     """
     Phân loại 1 dòng bút toán sổ kế toán theo Ma trận rủi ro FCT (TT 103/2014).
-    Tự động loại trừ các chi phí / nhà cung cấp nội địa Việt Nam (ăn uống, tiếp khách, Cty TNHH/CP VN...)
-    để tránh báo giả (false positive).
+    Nguyên tắc chặn cứng chống báo giả (false positive):
+      1. Nhà cung cấp nội địa Việt Nam (TNHH, CP, JSC, có chữ Vietnam/VN, có dấu tiếng Việt, cá nhân VN...)
+         -> LOẠI TUYỆT ĐỐI ngay từ đầu, kể cả khi diễn giải nhắc đến Google/Facebook/AWS/USD.
+      2. Nếu đã có TÊN nhà cung cấp cụ thể trên sổ nhưng KHÔNG có bằng chứng pháp nhân/thương hiệu nước ngoài
+         và KHÔNG thanh toán ngoại tệ -> KHÔNG tự ý gán rủi ro thuế nhà thầu.
     """
     desc_l = (description or "").lower()
     part_l = (partner or "").lower()
@@ -284,18 +360,42 @@ def classify_fct_transaction(
     curr = (currency or "").strip().upper()
 
     is_foreign_currency = (curr not in ("", "VND", "VNĐ")) or ("1122" in accs)
-    has_foreign_entity = any(_kw_match(w, txt) for w in _FOREIGN_ENTITY_HINTS)
-    has_global_platform = any(_kw_match(w, txt) for w in _GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED)
-    is_domestic_partner = (
-        any(w in part_l for w in _DOMESTIC_PARTNER_HINTS)
-        or (not part_l and any(w in desc_l for w in _DOMESTIC_PARTNER_HINTS))
-    ) and not has_foreign_entity
-    is_domestic_expense = any(w in desc_l for w in _DOMESTIC_EXPENSE_HINTS) and not has_foreign_entity and not is_foreign_currency
 
-    # Loại ngay chi phí tiêu dùng/sản xuất nội địa (ăn uống, đạo cụ, tiếp khách...) hoặc NCC Việt Nam (Cty TNHH/CP VN)
-    if is_domestic_expense:
+    # BƯỚC 0: Cửa chặn cứng — LOẠI TUYỆT ĐỐI nhà cung cấp nội địa Việt Nam (không bị ghi đè!)
+    if is_domestic_vietnamese_partner(partner):
         return None
-    if is_domestic_partner and not is_foreign_currency:
+
+    has_named_partner = bool(part_l.strip()) and not _looks_like_partner_code(part_l)
+    has_foreign_partner = any(_kw_match(w, part_l) for w in _FOREIGN_ENTITY_HINTS) or any(
+        _kw_match(w, part_l) for w in _GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED
+    )
+    has_foreign_in_desc = any(_kw_match(w, desc_l) for w in _FOREIGN_ENTITY_HINTS)
+    has_global_platform_in_desc = any(_kw_match(w, desc_l) for w in _GLOBAL_PLATFORMS_NO_DOMESTIC_NEEDED)
+
+    # Nếu không có tên đối tượng trên sổ, kiểm tra tên pháp nhân nội địa VN ngay trong diễn giải
+    if not has_named_partner:
+        if any(_kw_match(w, desc_l) for w in (
+            "công ty tnhh", "cong ty tnhh", "cty tnhh",
+            "công ty cp", "cong ty cp", "công ty cổ phần", "cong ty co phan", "cty cp", "ctcp",
+            "dntn", "doanh nghiệp tư nhân", "hộ kinh doanh", "ho kinh doanh",
+            "việt nam", "viet nam", "vietnam",
+        )):
+            return None
+
+    # Loại chi phí tiêu dùng/sản xuất nội địa (ăn uống, đạo cụ, tiếp khách, lương, BHXH...)
+    is_domestic_expense = any(w in desc_l for w in _DOMESTIC_EXPENSE_HINTS)
+    if is_domestic_expense and not has_foreign_partner and not is_foreign_currency:
+        return None
+
+    # BƯỚC 1: Yêu cầu bằng chứng dương tính về yếu tố nước ngoài
+    if has_named_partner:
+        # Đã có TÊN đối tượng cụ thể -> BẮT BUỘC tên đối tượng phải mang yếu tố NN hoặc thanh toán ngoại tệ
+        has_positive_foreign_evidence = has_foreign_partner or is_foreign_currency
+    else:
+        # Sổ không có tên đối tượng (hoặc chỉ có mã ngắn) -> dựa vào ngoại tệ hoặc thương hiệu/pháp nhân NN trong diễn giải
+        has_positive_foreign_evidence = is_foreign_currency or has_foreign_in_desc or has_global_platform_in_desc
+
+    if not has_positive_foreign_evidence:
         return None
 
     # 1. Kiểm tra miễn trừ Incoterms E/F/C trước (trừ khi kèm từ khóa lắp đặt/dịch vụ tại VN)
@@ -304,18 +404,13 @@ def classify_fct_transaction(
     if any(_kw_match(k, txt) for k in exempt_rule.keywords) and not has_service_addon:
         return exempt_rule
 
-    # 2. Quét lần lượt các nhóm rủi ro đặc thù
+    # 2. Quét lần lượt các nhóm rủi ro đặc thù (đã qua bước xác thực yếu tố nước ngoài ở trên)
     for rule in FCT_RULES[1:]:
         if any(_kw_match(k, txt) for k in rule.keywords):
-            # Các nhóm có từ khóa tiếng Việt chung chung (dịch vụ, tư vấn, phần mềm, lãi vay, xây dựng...)
-            # BẮT BUỘC phải có thêm yếu tố nước ngoài (ngoại tệ / TK 1122 / đối tác NN / nền tảng toàn cầu)
-            if rule.code in ("INTEREST", "SERVICES_EXPERT", "CONSTRUCTION_EPC", "TRANSPORT_INTL", "ROYALTY_SOFTWARE", "HOTEL_CASINO", "DERIVATIVES"):
-                if not (is_foreign_currency or has_foreign_entity or has_global_platform):
-                    continue
             return rule
 
     # 3. Nếu thanh toán bằng ngoại tệ (TK 1122 hoặc cột loại tiền != VND) hoặc tên đối tác nước ngoài
-    if is_foreign_currency or (has_foreign_entity and any(a in accs for a in ("331", "635", "641", "642", "627", "242", "211", "213"))):
+    if is_foreign_currency or (has_foreign_partner and any(a in accs for a in ("331", "635", "641", "642", "627", "242", "211", "213"))):
         return DEFAULT_FOREIGN_RULE
 
     return None

@@ -282,6 +282,77 @@ class TestFctAuditPro(unittest.TestCase):
             self.assertEqual(len(entries), 1)
             self.assertEqual(entries[0].doi_tuong, "Google Asia Pacific Pte Ltd")
 
+    def test_strict_domestic_supplier_exclusion(self):
+        """Khóa cứng: MỌI nhà cung cấp nội địa Việt Nam (kể cả tên tiếng Anh có Vietnam/VN, có dấu tiếng Việt, cá nhân VN, hay hạch toán USD/Google Ads) PHẢI bị loại hoàn toàn."""
+        # 1. Công ty VN đặt tên tiếng Anh (có Co., Ltd / Limited / JSC + Vietnam)
+        self.assertIsNone(classify_fct_transaction(
+            "Thanh toán phí quảng cáo Google Ads tháng 11",
+            partner="Alpha Media Vietnam Co., Ltd",
+            debit_acc="641", credit_acc="331", currency="USD",
+        ))
+        self.assertIsNone(classify_fct_transaction(
+            "Software license fee",
+            partner="Beta Tech (Vietnam) Limited",
+            debit_acc="642", credit_acc="331", currency="VND",
+        ))
+        self.assertIsNone(classify_fct_transaction(
+            "Thuê hạ tầng Cloud server",
+            partner="Gamma Solutions Viet Nam JSC",
+            debit_acc="642", credit_acc="331",
+        ))
+        # 2. Nhà cung cấp tiếng Việt có dấu (không cần chữ Công ty) & cá nhân VN
+        self.assertIsNone(classify_fct_transaction(
+            "Chạy quảng cáo Facebook Ads & TikTok Ads",
+            partner="Truyền thông Sáng Tạo",
+            debit_acc="641", credit_acc="331",
+        ))
+        self.assertIsNone(classify_fct_transaction(
+            "Dịch vụ tư vấn kỹ thuật phần mềm",
+            partner="Nguyễn Văn An",
+            debit_acc="642", credit_acc="331",
+        ))
+        self.assertIsNone(classify_fct_transaction(
+            "Dịch vụ thiết kế",
+            partner="Tran Minh Khoi",
+            debit_acc="642", credit_acc="331",
+        ))
+        # 3. Nhà cung cấp VN có chữ Công ty TNHH/CP kể cả khi diễn giải nhắc Adobe / Google / USD
+        self.assertIsNone(classify_fct_transaction(
+            "Mua bản quyền phần mềm Adobe Creative Cloud - USD",
+            partner="Công ty TNHH Thương mại Giải pháp Số",
+            debit_acc="642", credit_acc="1122", currency="USD",
+        ))
+        # 4. Đối tác tên tiếng Anh ngắn không có dấu hiệu pháp nhân NN & không ngoại tệ -> không quy chụp FCT
+        self.assertIsNone(classify_fct_transaction(
+            "Quảng cáo trực tuyến & digital marketing",
+            partner="Delta Creative Studio",
+            debit_acc="641", credit_acc="331", currency="VND",
+        ))
+        # 5. Nhà thầu nước ngoài THẬT vẫn phải bắt chính xác 100%
+        r_google = classify_fct_transaction(
+            "Thanh toán chi phí quảng cáo tháng 11",
+            partner="Google Asia Pacific Pte Ltd",
+            debit_acc="641", credit_acc="331",
+        )
+        self.assertIsNotNone(r_google)
+        self.assertEqual(r_google.code, "ONLINE_ADS")
+
+        r_aws = classify_fct_transaction(
+            "Cloud hosting fee",
+            partner="Amazon Web Services, Inc.",
+            debit_acc="642", credit_acc="1122", currency="USD",
+        )
+        self.assertIsNotNone(r_aws)
+        self.assertEqual(r_aws.code, "CLOUD_SAAS")
+
+        r_oracle = classify_fct_transaction(
+            "Annual software license",
+            partner="Oracle Corporation Singapore",
+            debit_acc="242", credit_acc="331",
+        )
+        self.assertIsNotNone(r_oracle)
+        self.assertEqual(r_oracle.code, "ROYALTY_SOFTWARE")
+
 
 if __name__ == "__main__":
     unittest.main()
