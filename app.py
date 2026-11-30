@@ -26,12 +26,26 @@ from fct_xml_parser import FctDeclContractItem, load_ntnn_xml_declarations
 APP_VERSION = "v1.1"
 
 
+def _fit_window_to_screen(root: tk.Tk, pref_w: int = 1080, pref_h: int = 680) -> None:
+    """Co giãn cửa sổ vừa vặn màn hình thực tế (tính cả Windows Scale 125%–150% & Taskbar) và căn giữa."""
+    root.update_idletasks()
+    sw = max(800, root.winfo_screenwidth())
+    sh = max(600, root.winfo_screenheight())
+    avail_w = max(760, sw - 40)
+    avail_h = max(500, sh - 84)
+    w = min(pref_w, int(sw * 0.88), avail_w)
+    h = min(pref_h, int(sh * 0.83), avail_h)
+    x = max(0, (sw - w) // 2)
+    y = max(0, (sh - h - 40) // 2)
+    root.geometry(f"{w}x{h}+{x}+{y}")
+    root.minsize(min(820, avail_w), min(480, avail_h))
+
+
 class FctAuditProApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title(f"FCT Audit Pro — Kiểm tra, Đối chiếu & Sổ tay Thuế Nhà Thầu Nước Ngoài (01/NTNN) - {APP_VERSION}")
-        self.root.geometry("1180x800")
-        self.root.minsize(1000, 660)
+        _fit_window_to_screen(self.root, pref_w=1080, pref_h=680)
 
         self.xml_paths: List[str] = []
         self.ledger_paths: List[str] = []
@@ -80,13 +94,50 @@ class FctAuditProApp:
     # TAB 1: KIỂM TRA & ĐỐI CHIẾU FCT
     # =========================================================================
     def _build_tab_audit(self, parent: ttk.Frame) -> None:
+        # Thanh đáy ghim cố định dưới cùng của Tab 1
+        bottom = ttk.Frame(parent, padding=(8, 5, 8, 6))
+        bottom.pack(side=tk.BOTTOM, fill=tk.X)
+        self.var_open_after = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bottom, text="Mở file Excel sau khi xuất", variable=self.var_open_after).pack(side=tk.LEFT, padx=(0, 12))
+        self.lbl_status = ttk.Label(bottom, text="Sẵn sàng", font=("Segoe UI", 9, "italic"))
+        self.lbl_status.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.btn_run = ttk.Button(
+            bottom,
+            text="CHẠY KIỂM TRA & XUẤT BÁO CÁO FCT",
+            style="Primary.TButton",
+            command=self.run_audit,
+        )
+        self.btn_run.pack(side=tk.RIGHT)
+
+        # Khung thân cuộn dọc mượt mà
+        scroll_wrap = ttk.Frame(parent)
+        scroll_wrap.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        self._audit_canvas = tk.Canvas(scroll_wrap, highlightthickness=0, borderwidth=0)
+        v_scroll = ttk.Scrollbar(scroll_wrap, orient=tk.VERTICAL, command=self._audit_canvas.yview)
+        self._audit_canvas.configure(yscrollcommand=v_scroll.set)
+        v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self._audit_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        body = ttk.Frame(self._audit_canvas)
+        body_win = self._audit_canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>", lambda _e: self._audit_canvas.configure(scrollregion=self._audit_canvas.bbox("all")))
+        self._audit_canvas.bind("<Configure>", lambda e: self._audit_canvas.itemconfigure(body_win, width=e.width))
+
+        def _on_mousewheel(event: tk.Event) -> None:  # type: ignore[type-arg]
+            w_cls = event.widget.winfo_class() if event.widget else ""
+            if w_cls in ("Treeview", "Listbox", "Text"):
+                return
+            self._audit_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        self.root.bind_all("<MouseWheel>", _on_mousewheel)
+
         # 1. Tờ khai 01/NTNN XML
         f1 = ttk.LabelFrame(
-            parent,
+            body,
             text="1. Tờ khai Thuế Nhà Thầu XML (01/NTNN — Hỗ trợ cả TT 156/2013 13 cột & TT 80/2021 15 cột, tự loại bản trùng)",
-            padding=8,
+            padding=(8, 5),
         )
-        f1.pack(fill=tk.X, padx=8, pady=4)
+        f1.pack(fill=tk.X, padx=8, pady=3)
         ttk.Button(f1, text="Chọn nhiều file XML...", command=self.add_xml_files).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(f1, text="Chọn thư mục XML (quét thư mục con)...", command=self.add_xml_folder).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(f1, text="Xóa tất cả XML", command=self.clear_xml).pack(side=tk.LEFT)
@@ -95,13 +146,13 @@ class FctAuditProApp:
 
         # 2. Sổ Kế Toán
         f2 = ttk.LabelFrame(
-            parent,
+            body,
             text="2. Sổ kế toán (TK 331, 1122, 635, 641, 642, 627, 242, 211, 213, 156...) — Quét phát hiện chi phí FCT bỏ sót",
-            padding=8,
+            padding=(8, 5),
         )
-        f2.pack(fill=tk.X, padx=8, pady=4)
+        f2.pack(fill=tk.X, padx=8, pady=3)
         led_top = ttk.Frame(f2)
-        led_top.pack(fill=tk.X, pady=(0, 4))
+        led_top.pack(fill=tk.X, pady=(0, 3))
         ttk.Button(led_top, text="Chọn nhiều file (.xlsx/.xls/.csv)...", command=self.add_ledger_files).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(led_top, text="Chọn thư mục sổ kế toán...", command=self.add_ledger_folder).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(led_top, text="Xóa mục đang chọn", command=self.remove_selected_ledgers).pack(side=tk.LEFT, padx=(0, 8))
@@ -111,15 +162,15 @@ class FctAuditProApp:
 
         led_box = ttk.Frame(f2)
         led_box.pack(fill=tk.X)
-        self.lst_ledgers = tk.Listbox(led_box, height=4, selectmode=tk.EXTENDED, font=("Segoe UI", 8))
+        self.lst_ledgers = tk.Listbox(led_box, height=3, selectmode=tk.EXTENDED, font=("Segoe UI", 8))
         sb_l = ttk.Scrollbar(led_box, orient=tk.VERTICAL, command=self.lst_ledgers.yview)
         self.lst_ledgers.configure(yscrollcommand=sb_l.set)
         self.lst_ledgers.pack(side=tk.LEFT, fill=tk.X, expand=True)
         sb_l.pack(side=tk.RIGHT, fill=tk.Y)
 
         # 3. Tùy chọn
-        f3 = ttk.LabelFrame(parent, text="3. Tùy chọn lọc năm, phương pháp quy đổi NET/GROSS & ngày tính chậm nộp", padding=8)
-        f3.pack(fill=tk.X, padx=8, pady=4)
+        f3 = ttk.LabelFrame(body, text="3. Tùy chọn lọc năm, phương pháp quy đổi NET/GROSS & ngày tính chậm nộp", padding=(8, 5))
+        f3.pack(fill=tk.X, padx=8, pady=3)
 
         self.var_filter_yr = tk.BooleanVar(value=False)
         ttk.Checkbutton(f3, text="Chỉ kiểm tra từ năm:", variable=self.var_filter_yr, command=self._toggle_year).pack(side=tk.LEFT, padx=(0, 4))
@@ -129,33 +180,33 @@ class FctAuditProApp:
         ttk.Label(f3, text="đến:").pack(side=tk.LEFT, padx=(0, 4))
         self.var_y_to = tk.StringVar(value="2025")
         self.ent_y_to = ttk.Entry(f3, textvariable=self.var_y_to, width=6, state=tk.DISABLED)
-        self.ent_y_to.pack(side=tk.LEFT, padx=(0, 12))
+        self.ent_y_to.pack(side=tk.LEFT, padx=(0, 10))
 
-        ttk.Separator(f3, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
+        ttk.Separator(f3, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
         ttk.Label(f3, text="Mặc định khoản bỏ sót là HĐ:").pack(side=tk.LEFT, padx=(0, 6))
         self.var_mode = tk.StringVar(value="NET")
-        ttk.Radiobutton(f3, text="NET (Quy đổi Gross-up)", variable=self.var_mode, value="NET").pack(side=tk.LEFT, padx=(0, 10))
-        ttk.Radiobutton(f3, text="GROSS (Đã gồm thuế)", variable=self.var_mode, value="GROSS").pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Radiobutton(f3, text="NET (Gross-up)", variable=self.var_mode, value="NET").pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Radiobutton(f3, text="GROSS", variable=self.var_mode, value="GROSS").pack(side=tk.LEFT, padx=(0, 10))
 
-        ttk.Separator(f3, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Label(f3, text="Ngày chốt chậm nộp (dd/mm/yyyy):").pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Separator(f3, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
+        ttk.Label(f3, text="Ngày chốt chậm nộp:").pack(side=tk.LEFT, padx=(0, 4))
         self.var_cutoff = tk.StringVar(value=datetime.date.today().strftime("%d/%m/%Y"))
-        ttk.Entry(f3, textvariable=self.var_cutoff, width=12).pack(side=tk.LEFT)
+        ttk.Entry(f3, textvariable=self.var_cutoff, width=11).pack(side=tk.LEFT)
 
         # Bảng xem trước 01/NTNN
-        tbl_f = ttk.Frame(parent, padding=(8, 4, 8, 4))
+        tbl_f = ttk.Frame(body, padding=(8, 3, 8, 6))
         tbl_f.pack(fill=tk.BOTH, expand=True)
         cols = ("file", "ky", "noi_dung", "dt_gtgt", "thue_gtgt", "dt_tndn", "thue_tndn", "flag")
-        self.tree = ttk.Treeview(tbl_f, columns=cols, show="headings")
+        self.tree = ttk.Treeview(tbl_f, columns=cols, show="headings", height=6)
         hdrs: Dict[str, Tuple[str, int, str]] = {
-            "file": ("File XML 01/NTNN", 170, "w"),
-            "ky": ("Kỳ KK", 85, "center"),
-            "noi_dung": ("Nội dung / Nhà thầu", 220, "w"),
-            "dt_gtgt": ("DT GTGT", 105, "e"),
-            "thue_gtgt": ("Thuế GTGT", 95, "e"),
-            "dt_tndn": ("DT TNDN", 105, "e"),
-            "thue_tndn": ("Thuế TNDN", 95, "e"),
-            "flag": ("Kiểm tra nhanh tờ khai (Nhóm D)", 240, "w"),
+            "file": ("File XML 01/NTNN", 160, "w"),
+            "ky": ("Kỳ KK", 80, "center"),
+            "noi_dung": ("Nội dung / Nhà thầu", 200, "w"),
+            "dt_gtgt": ("DT GTGT", 100, "e"),
+            "thue_gtgt": ("Thuế GTGT", 90, "e"),
+            "dt_tndn": ("DT TNDN", 100, "e"),
+            "thue_tndn": ("Thuế TNDN", 90, "e"),
+            "flag": ("Kiểm tra nhanh tờ khai (Nhóm D)", 220, "w"),
         }
         for c, (t, w, anc) in hdrs.items():
             self.tree.heading(c, text=t)
@@ -168,21 +219,6 @@ class FctAuditProApp:
         hsb.grid(row=1, column=0, sticky="ew")
         tbl_f.rowconfigure(0, weight=1)
         tbl_f.columnconfigure(0, weight=1)
-
-        # Thanh đáy
-        bottom = ttk.Frame(parent, padding=(8, 6, 8, 8))
-        bottom.pack(fill=tk.X)
-        self.var_open_after = tk.BooleanVar(value=True)
-        ttk.Checkbutton(bottom, text="Mở file Excel sau khi xuất", variable=self.var_open_after).pack(side=tk.LEFT, padx=(0, 12))
-        self.lbl_status = ttk.Label(bottom, text="Sẵn sàng", font=("Segoe UI", 9, "italic"))
-        self.lbl_status.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.btn_run = ttk.Button(
-            bottom,
-            text="CHẠY KIỂM TRA & XUẤT BÁO CÁO FCT",
-            style="Primary.TButton",
-            command=self.run_audit,
-        )
-        self.btn_run.pack(side=tk.RIGHT)
 
     # =========================================================================
     # TAB 2: SỔ TAY KIẾN THỨC PHÁP LUẬT FCT (1998 – 2026)
@@ -287,10 +323,13 @@ class FctAuditProApp:
 
         ttk.Button(inp_f, text="TÍNH THUẾ FCT NGAY", style="Primary.TButton", command=self._run_quick_calc).grid(row=3, column=3, sticky="e", pady=6)
 
-        res_f = ttk.LabelFrame(parent, text="Kết quả tính thuế FCT & Chế tài tham chiếu", padding=12)
-        res_f.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 10))
-        self.txt_calc_res = tk.Text(res_f, font=("Consolas", 11), bg="#FAFAFA", padx=12, pady=10, height=16)
-        self.txt_calc_res.pack(fill=tk.BOTH, expand=True)
+        res_f = ttk.LabelFrame(parent, text="Kết quả tính thuế FCT & Chế tài tham chiếu", padding=8)
+        res_f.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 8))
+        self.txt_calc_res = tk.Text(res_f, font=("Consolas", 10), bg="#FAFAFA", padx=10, pady=8, height=10)
+        sb_calc = ttk.Scrollbar(res_f, orient=tk.VERTICAL, command=self.txt_calc_res.yview)
+        self.txt_calc_res.configure(yscrollcommand=sb_calc.set)
+        self.txt_calc_res.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb_calc.pack(side=tk.RIGHT, fill=tk.Y)
         self._on_calc_rule_change()
         self._run_quick_calc()
 
