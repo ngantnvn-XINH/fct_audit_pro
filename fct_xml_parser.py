@@ -58,6 +58,8 @@ class FctDeclContractItem:
     audit_flag: str           # "Hợp lệ" hoặc cảnh báo cụ thể
     is_issue: bool
     suspected_diff_tax: float
+    ngay_hd: str = ""
+    schema: str = "M13_FLAT"
 
 
 def _check_contract_declaration_risk(
@@ -71,19 +73,21 @@ def _check_contract_declaration_risk(
     ty_le_tndn: float,
     mien_giam_dta: float,
     thue_tndn: float,
+    schema: str = "M13_FLAT",
 ) -> Tuple[Optional[FctCategoryRule], str, bool, float]:
     """
-    Kiểm tra rủi ro ngay trên từng dòng hợp đồng của tờ khai 01/NTNN:
-    1. Kiểm tra toán học: thue_gtgt vs dt_gtgt*ty_le_gtgt%, thue_tndn vs dt_tndn*ty_le_tndn% - mien_giam_dta.
+    Kiểm tra rủi ro ngay trên từng dòng hợp đồng của tờ khai 01/NTNN hoặc 03/NTNN:
+    1. Kiểm tra toán học: thue_gtgt vs dt_gtgt*ty_le_gtgt% (chỉ 01/NTNN), thue_tndn vs dt_tndn*ty_le_tndn% - mien_giam_dta.
     2. Kiểm tra thiếu Gross-up (khi dt_chua_gtgt > 0, dt_tndn == dt_chua_gtgt mà có thuế TNDN > 0 và dt_gtgt == dt_chua_gtgt -> nghi vấn lấy giá NET tính thẳng!).
-    3. Kiểm tra đối chiếu tỷ lệ % với Ma trận TT 103/2014 theo nội dung/ngành nghề (VD bản quyền/phần mềm phải 10% TNDN, dịch vụ phải 5%+5%, lãi vay 5%...).
+    3. Kiểm tra đối chiếu tỷ lệ % với Ma trận TT 103/2014 theo nội dung/ngành nghề (với 03/NTNN: nhà thầu tự khai GTGT khấu trừ nên không bắt lỗi thiếu GTGT!).
     4. Cảnh báo kiểm tra hồ sơ thông báo miễn giảm Hiệp định DTA nếu mien_giam_dta > 0.
     """
     flags: List[str] = []
     diff_tax = 0.0
+    is_form_03 = schema in ("M03_TT156", "M03_TT80")
 
     # 1. Kiểm tra khớp toán học trên tờ khai
-    if dt_gtgt > 0 and ty_le_gtgt > 0:
+    if not is_form_03 and dt_gtgt > 0 and ty_le_gtgt > 0:
         exp_g = round(dt_gtgt * (ty_le_gtgt / 100.0))
         if abs(exp_g - thue_gtgt) > 1000:
             flags.append(f"Sai tính thuế GTGT (tính lại {exp_g:,.0f} vs khai {thue_gtgt:,.0f})")
@@ -96,9 +100,8 @@ def _check_contract_declaration_risk(
             diff_tax += max(0.0, exp_t - thue_tndn)
 
     # 2. Kiểm tra nghi vấn hợp đồng NET không Gross-up (dt_gtgt == dt_tndn == dt_chua_gtgt khi cả 2 sắc thuế > 0)
-    if dt_gtgt > 0 and dt_tndn > 0 and ty_le_gtgt > 0 and ty_le_tndn > 0:
+    if not is_form_03 and dt_gtgt > 0 and dt_tndn > 0 and ty_le_gtgt > 0 and ty_le_tndn > 0:
         if abs(dt_gtgt - dt_tndn) <= 1000:
-            # Đúng chuẩn TT 103: Gross -> DT_TNDN = DT_GTGT - Thue_GTGT < DT_GTGT; Net -> DT_GTGT = DT_TNDN / (1-vat) > DT_TNDN
             flags.append("RỦI RO QUÊN GROSS-UP (DT GTGT = DT TNDN dù cả 2 thuế > 0 - KT lại Điều 12,13 TT103)")
 
     # 3. Đối chiếu tỷ lệ chuẩn theo ngành nghề/nội dung
@@ -115,7 +118,7 @@ def _check_contract_declaration_risk(
                 flags.append(f"NGHI VẤN THIẾU TNDN {exp_cr:g}% (đang khai {ty_le_tndn:g}%)")
                 base_amt = dt_tndn or dt_chua_gtgt
                 diff_tax += max(0.0, round(base_amt * rule.cit_rate) - thue_tndn)
-            if ty_le_gtgt < exp_vr:
+            if not is_form_03 and ty_le_gtgt < exp_vr:
                 flags.append(f"NGHI VẤN THIẾU GTGT {exp_vr:g}% (đang khai {ty_le_gtgt:g}%)")
                 base_amt = dt_gtgt or dt_chua_gtgt
                 diff_tax += max(0.0, round(base_amt * rule.vat_rate) - thue_gtgt)
@@ -192,8 +195,9 @@ def load_ntnn_xml_declarations(paths: Sequence[str], year_from: Optional[int] = 
             th_t = float(cr.get("thue_tndn") or 0.0)
             tot = float(cr.get("tong_thue") or (th_g + th_t))
 
+            row_schema = str(cr.get("schema") or "M13_FLAT")
             rule, flag, is_issue, diff_tax = _check_contract_declaration_risk(
-                nd, nn, dt_chua, dt_g, tl_g, th_g, dt_t, tl_t, mg, th_t
+                nd, nn, dt_chua, dt_g, tl_g, th_g, dt_t, tl_t, mg, th_t, schema=row_schema
             )
             items.append(
                 FctDeclContractItem(
@@ -223,6 +227,8 @@ def load_ntnn_xml_declarations(paths: Sequence[str], year_from: Optional[int] = 
                     audit_flag=flag,
                     is_issue=is_issue,
                     suspected_diff_tax=diff_tax,
+                    ngay_hd=str(cr.get("ngay_hd") or ""),
+                    schema=row_schema,
                 )
             )
     return raw_ntnn, items, len(dup_notes)

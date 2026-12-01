@@ -389,6 +389,73 @@ class TestFctAuditPro(unittest.TestCase):
             debit_acc="642", credit_acc="1122", currency="USD",
         ))
 
+    def test_10_form_03_ntnn_verbatim_9_columns_and_accurate_cit(self) -> None:
+        """Khóa cứng đọc & xuất nguyên bản 100% Mẫu 03/NTNN (9 cột (1)..(9=6x7-8)) trong FCT Audit Pro, không lệch sang GTGT."""
+        xml_03 = """<?xml version="1.0" encoding="UTF-8"?>
+<HSoThueDTu>
+  <HSoKhaiThue>
+    <TTinChung><TTinTKhaiThue>
+      <TKhaiThue>
+        <maTKhai>03/NTNN</maTKhai>
+        <tenTKhai>Tờ khai thuế nhà thầu nước ngoài</tenTKhai>
+        <soLan>0</soLan><ngayLapTKhai>2020-08-15</ngayLapTKhai>
+        <KyKKhaiThue><kieuKy>D</kieuKy><kyKKhai>10/08/2020</kyKKhai>
+          <kyKKhaiTuNgay>2020-08-10</kyKKhaiTuNgay><kyKKhaiDenNgay>2020-08-10</kyKKhaiDenNgay>
+        </KyKKhaiThue>
+      </TKhaiThue>
+      <NNT><mst>0100000099</mst><tenNNT>CTY TEST 03</tenNNT></NNT>
+    </TTinTKhaiThue></TTinChung>
+    <CTieuTKhaiChinh>
+      <BKThueNTNN>
+        <ThueNTNN id="ID_1">
+          <ct1>Tư vấn quản lý dự án</ct1>
+          <ct2>0107778888</ct2>
+          <ct3>HĐ 09/2020 ngày 01/07/2020</ct3>
+          <ct4>150000000</ct4>
+          <ct5>2020-08-10</ct5>
+          <ThueTNDN>
+            <ct6>150000000</ct6>
+            <ct7>5</ct7>
+            <ct8>0</ct8>
+            <ct9>7500000</ct9>
+          </ThueTNDN>
+        </ThueNTNN>
+      </BKThueNTNN>
+      <tong_ct4>150000000</tong_ct4>
+      <tong_ct6>150000000</tong_ct6>
+      <tong_ct8>0</tong_ct8>
+      <tong_ct9>7500000</tong_ct9>
+    </CTieuTKhaiChinh>
+  </HSoKhaiThue>
+</HSoThueDTu>"""
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p = os.path.join(tmpdir, "03ntnn.xml")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(xml_03)
+            _, items, _ = load_ntnn_xml_declarations([p])
+            self.assertEqual(len(items), 1)
+            it = items[0]
+            self.assertEqual(it.schema, "M03_TT156")
+            self.assertEqual(it.thue_gtgt, 0.0)
+            self.assertEqual(it.dt_tndn, 150_000_000.0)
+            self.assertEqual(it.ty_le_tndn, 5.0)
+            self.assertEqual(it.thue_tndn, 7_500_000.0)
+            self.assertFalse(it.is_issue, f"Unexpected issue: {it.audit_flag}")
+
+            out_x = os.path.join(tmpdir, "out_fct_03.xlsx")
+            rec_rows, summary = reconcile_fct_ledger_vs_declarations([], items)
+            export_fct_audit_excel(out_x, items, rec_rows, summary)
+            wb = openpyxl.load_workbook(out_x, data_only=False)
+            ws_d = wb["KiemTra_ToKhai_01NTNN"]
+            self.assertEqual(
+                [ws_d.cell(3, c).value for c in range(8, 17)],
+                ["(1)", "(2)", "(3)", "(4)", "(5)", "(6)", "(7)", "(8)", "(9=6x7-8)"],
+            )
+            self.assertEqual(ws_d.cell(4, 11).value, 150_000_000)
+            self.assertEqual(ws_d.cell(4, 13).value, 150_000_000)
+            self.assertEqual(ws_d.cell(4, 16).value, 7_500_000)
+
 
 if __name__ == "__main__":
     unittest.main()

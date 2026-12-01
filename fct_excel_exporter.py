@@ -73,77 +73,291 @@ def export_fct_audit_excel(
 
     ws_sum = wb.create_sheet("TongHop_KiemTra_FCT")
     ws_decl = wb.create_sheet("KiemTra_ToKhai_01NTNN")
+    items_03 = [x for x in decl_items if x.schema in ("M03_TT156", "M03_TT80")]
+    items_01 = [x for x in decl_items if x.schema not in ("M03_TT156", "M03_TT80")]
+    ws_decl_03 = wb.create_sheet("KiemTra_ToKhai_03NTNN") if (items_01 and items_03) else None
     ws_led = wb.create_sheet("CanhBao_BoSot_SoKeToan")
     ws_yr = wb.create_sheet("DoiChieu_So_vs_ToKhai")
     ws_ref = wb.create_sheet("Bang_TyLe_TT103")
 
-    # =========================================================================
-    # SHEET 2: KiemTra_ToKhai_01NTNN
-    # =========================================================================
-    h_decl = [
-        "STT", "Tên file XML", "MST nộp thay", "Kỳ kê khai", "Năm", "Lần BS", "Kiểu kỳ",
-        "Nội dung / Nhà thầu (1)", "Số hợp đồng (3)", "Ngày thanh toán",
-        "DT chưa GTGT", "DT tính GTGT", "% GTGT", "Thuế GTGT khai",
-        "DT tính TNDN", "% TNDN", "Miễn giảm DTA", "Thuế TNDN khai", "Tổng thuế khai",
-        "Thuế GTGT (Test)", "Thuế TNDN (Test)", "Chênh lệch Test", "Kết quả kiểm tra tờ khai (Nhóm D)",
-    ]
-    ws_decl.row_dimensions[1].height = 32
-    for ci, h in enumerate(h_decl, start=1):
-        c = ws_decl.cell(1, ci, h)
-        c.font = f_hdr_w
-        c.fill = fill_hdr
-        c.alignment = al_c
-        c.border = b_thin
+    f_code = Font(name="Calibri", size=9, bold=True, color="1F4E78")
+    fill_code = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+    fill_audit_hdr = PatternFill(start_color="833C0C", end_color="833C0C", fill_type="solid")
 
-    for idx, d in enumerate(decl_items, start=1):
-        r = idx + 1
-        vals = [
-            idx, d.file_name, d.mst, d.ky_kkhai, d.year, d.so_lan, d.ky_mode,
-            d.noi_dung, d.hop_dong, d.ngay_tt,
-            round(d.dt_chua_gtgt), round(d.dt_gtgt), d.ty_le_gtgt / 100.0, round(d.thue_gtgt),
-            round(d.dt_tndn), d.ty_le_tndn / 100.0, round(d.mien_giam_dta), round(d.thue_tndn), round(d.tong_thue),
-            f"=ROUND(L{r}*M{r},0)",
-            f"=MAX(0,ROUND(O{r}*P{r}-Q{r},0))",
-            f"=(T{r}+U{r})-S{r}",
-            d.audit_flag,
-        ]
-        for ci, v in enumerate(vals, start=1):
-            c = ws_decl.cell(r, ci, _safe_xl(v))
-            c.font = f_err if (d.is_issue and ci == 23) else (f_bold if ci == 19 else f_reg)
-            c.border = b_thin
-            if ci in (3, 9):
-                c.number_format = "@"
-                c.alignment = al_l
-            elif ci in (1, 4, 5, 6, 7, 10):
-                c.alignment = al_c
-            elif ci in (13, 16):
-                c.number_format = "0.0%"
-                c.alignment = al_r
-            elif ci in (11, 12, 14, 15, 17, 18, 19, 20, 21, 22):
-                c.number_format = NUM
-                c.alignment = al_r
+    def _render_decl_sheet(
+        ws_d: openpyxl.worksheet.worksheet.Worksheet,
+        sub_items: Sequence[FctDeclContractItem],
+        is_03_mode: bool,
+    ) -> Tuple[Optional[str], str]:
+        """
+        Xuất NGUYÊN BẢN 100% tiêu đề 3 dòng và đúng mã chỉ tiêu của tờ khai gốc (03/NTNN 9 cột (1)..(9=6x7-8),
+        01/NTNN TT103 13 cột (1)..(13), hoặc 01/NTNN TT80 15 cột (1a),(1b),(2)..(14)),
+        kèm các cột Kiểm tra đặt tách biệt ở bên phải.
+        Trả về: (địa chỉ ô Tổng GTGT hoặc None nếu 03/NTNN, địa chỉ ô Tổng TNDN).
+        """
+        meta_hdrs = ["STT", "Tên file XML", "MST nộp thay", "Kỳ kê khai", "Năm", "Lần BS", "Kiểu kỳ"]
+        ws_d.row_dimensions[1].height = 24
+        ws_d.row_dimensions[2].height = 28
+        ws_d.row_dimensions[3].height = 20
+        for ci, mt in enumerate(meta_hdrs, start=1):
+            ws_d.cell(1, ci, mt)
+            ws_d.merge_cells(start_row=1, start_column=ci, end_row=3, end_column=ci)
+
+        sname = ws_d.title
+        if is_03_mode:
+            # ĐÚNG NGUYÊN BẢN 100% MẪU 03/NTNN: (1)..(9=6x7-8)
+            for ci, txt in (
+                (8, "Nội dung công việc"),
+                (9, "Mã số thuế"),
+                (10, "Hợp đồng số..ngày... tháng..."),
+                (11, "Số tiền thanh toán kỳ này"),
+                (12, "Ngày thanh toán"),
+            ):
+                ws_d.cell(1, ci, txt)
+                ws_d.merge_cells(start_row=1, start_column=ci, end_row=2, end_column=ci)
+            ws_d.cell(1, 13, "Thuế TNDN")
+            ws_d.merge_cells(start_row=1, start_column=13, end_row=1, end_column=16)
+            ws_d.cell(2, 13, "Doanh thu tính thuế")
+            ws_d.cell(2, 14, "Tỷ lệ thuế TNDN")
+            ws_d.cell(2, 15, "Số thuế được miễn giảm theo Hiệp định")
+            ws_d.cell(2, 16, "Thuế TNDN phải nộp")
+            for idx_c, code_s in enumerate(["(1)", "(2)", "(3)", "(4)", "(5)", "(6)", "(7)", "(8)", "(9=6x7-8)"]):
+                ws_d.cell(3, 8 + idx_c, code_s)
+
+            # Khối kiểm tra đặt bên phải (cột 17..19)
+            ws_d.cell(1, 17, "ĐỐI CHIẾU & KIỂM TRA TỜ KHAI 03/NTNN")
+            ws_d.merge_cells(start_row=1, start_column=17, end_row=1, end_column=19)
+            for ci, txt, code_s in (
+                (17, "Số kiểm tra\nThuế TNDN", "[KT1]"),
+                (18, "Chênh lệch\n(KT - Kê khai)", "[KT2]"),
+                (19, "Kết quả kiểm tra tờ khai", "[KT3]"),
+            ):
+                ws_d.cell(2, ci, txt)
+                ws_d.cell(3, ci, code_s)
+
+            total_cols = 19
+            decl_end_col = 16
+            widths = [6, 26, 14, 12, 7, 7, 9, 32, 14, 24, 18, 13, 18, 10, 18, 18, 18, 16, 44]
+            sum_cols = (11, 13, 15, 16, 17, 18)
+            rate_cols = (14,)
+            text_cols = (3, 9, 10)
+            center_cols = (1, 4, 5, 6, 7, 12)
+            warn_col = 19
+            bold_col = 16
+        else:
+            use_tt80 = any(x.schema == "M14_SHIFTED" or bool(x.ten_nganh_nghe) or bool(x.ngay_hd) for x in sub_items)
+            if not use_tt80:
+                # ĐÚNG NGUYÊN BẢN 100% MẪU 01/NTNN TT103/2014 (13 cột (1)..(13))
+                for ci, txt in (
+                    (8, "Nội dung"),
+                    (9, "Mã số thuế"),
+                    (10, "Hợp đồng số... ngày... tháng..."),
+                    (11, "Doanh thu chưa bao gồm thuế GTGT"),
+                    (12, "Ngày thanh toán"),
+                ):
+                    ws_d.cell(1, ci, txt)
+                    ws_d.merge_cells(start_row=1, start_column=ci, end_row=2, end_column=ci)
+                ws_d.cell(1, 13, "1. Thuế GTGT")
+                ws_d.merge_cells(start_row=1, start_column=13, end_row=1, end_column=15)
+                ws_d.cell(2, 13, "Doanh thu tính thuế")
+                ws_d.cell(2, 14, "Tỷ lệ giá trị gia tăng (%)")
+                ws_d.cell(2, 15, "Thuế GTGT phải nộp")
+
+                ws_d.cell(1, 16, "2. Thuế TNDN")
+                ws_d.merge_cells(start_row=1, start_column=16, end_row=1, end_column=19)
+                ws_d.cell(2, 16, "Doanh thu tính thuế")
+                ws_d.cell(2, 17, "Tỷ lệ thuế TNDN (%)")
+                ws_d.cell(2, 18, "Số thuế được miễn giảm theo Hiệp định")
+                ws_d.cell(2, 19, "Thuế TNDN phải nộp")
+
+                ws_d.cell(1, 20, "Tổng số thuế phải nộp vào NSNN")
+                ws_d.merge_cells(start_row=1, start_column=20, end_row=2, end_column=20)
+
+                codes_13 = ["(1)", "(2)", "(3)", "(4)", "(5)", "(6)", "(7)", "(8)=(6)x(7)", "(9)", "(10)", "(11)", "(12)=(9)x(10)-(11)", "(13)=(8)+(12)"]
+                for idx_c, code_s in enumerate(codes_13):
+                    ws_d.cell(3, 8 + idx_c, code_s)
+
+                ws_d.cell(1, 21, "ĐỐI CHIẾU & KIỂM TRA TỜ KHAI 01/NTNN")
+                ws_d.merge_cells(start_row=1, start_column=21, end_row=1, end_column=24)
+                for ci, txt, code_s in (
+                    (21, "Thuế GTGT\n(Số kiểm tra)", "[KT1]"),
+                    (22, "Thuế TNDN\n(Số kiểm tra)", "[KT2]"),
+                    (23, "Chênh lệch\n(KT - Kê khai)", "[KT3]"),
+                    (24, "Kết quả kiểm tra tờ khai (Nhóm D)", "[KT4]"),
+                ):
+                    ws_d.cell(2, ci, txt)
+                    ws_d.cell(3, ci, code_s)
+
+                total_cols = 24
+                decl_end_col = 20
+                widths = [6, 26, 14, 12, 7, 7, 9, 30, 14, 22, 17, 12, 17, 10, 17, 17, 10, 16, 17, 18, 17, 17, 16, 44]
+                sum_cols = (11, 13, 15, 16, 18, 19, 20, 21, 22, 23)
+                rate_cols = (14, 17)
+                text_cols = (3, 9, 10)
+                center_cols = (1, 4, 5, 6, 7, 12)
+                warn_col = 24
+                bold_col = 20
             else:
-                c.alignment = al_l
-            if ci == 23:
-                c.fill = fill_err if d.is_issue else fill_ok
+                # ĐÚNG NGUYÊN BẢN 100% MẪU 01/NTNN TT80/2021 (15 cột (1a),(1b),(2)..(14))
+                for ci, txt in (
+                    (8, "Tên nhà thầu"),
+                    (9, "Tên ngành nghề"),
+                    (10, "Mã số thuế của NTNN tại Việt Nam (nếu có)"),
+                ):
+                    ws_d.cell(1, ci, txt)
+                    ws_d.merge_cells(start_row=1, start_column=ci, end_row=2, end_column=ci)
+                ws_d.cell(1, 11, "Hợp đồng")
+                ws_d.merge_cells(start_row=1, start_column=11, end_row=1, end_column=12)
+                ws_d.cell(2, 11, "Số")
+                ws_d.cell(2, 12, "Ngày/tháng/Năm")
+                for ci, txt in ((13, "Doanh thu chưa bao gồm thuế GTGT"), (14, "Ngày thanh toán")):
+                    ws_d.cell(1, ci, txt)
+                    ws_d.merge_cells(start_row=1, start_column=ci, end_row=2, end_column=ci)
+                ws_d.cell(1, 15, "1. Thuế GTGT")
+                ws_d.merge_cells(start_row=1, start_column=15, end_row=1, end_column=17)
+                ws_d.cell(2, 15, "Doanh thu tính thuế")
+                ws_d.cell(2, 16, "Tỷ lệ giá trị gia tăng (%)")
+                ws_d.cell(2, 17, "Thuế GTGT phải nộp")
+                ws_d.cell(1, 18, "2. Thuế TNDN")
+                ws_d.merge_cells(start_row=1, start_column=18, end_row=1, end_column=21)
+                ws_d.cell(2, 18, "Doanh thu tính thuế")
+                ws_d.cell(2, 19, "Tỷ lệ thuế TNDN (%)")
+                ws_d.cell(2, 20, "Số thuế được miễn giảm theo Hiệp định")
+                ws_d.cell(2, 21, "Thuế TNDN phải nộp")
+                ws_d.cell(1, 22, "Tổng số thuế phải nộp vào NSNN")
+                ws_d.merge_cells(start_row=1, start_column=22, end_row=2, end_column=22)
 
-    last_decl = max(2, len(decl_items) + 1)
-    r_tot_decl = last_decl + 1
-    ws_decl.cell(r_tot_decl, 2, "TỔNG CỘNG (01/NTNN)").alignment = al_l
-    for ci in (11, 12, 14, 15, 17, 18, 19, 20, 21, 22):
-        col_l = get_column_letter(ci)
-        c = ws_decl.cell(r_tot_decl, ci, f"=SUM({col_l}2:{col_l}{last_decl})" if decl_items else 0)
-        c.number_format = NUM
-        c.alignment = al_r
-    ws_decl.cell(r_tot_decl, 23, f'=COUNTIF(W2:W{last_decl},"<>Hợp lệ")&" dòng cảnh báo"' if decl_items else "0").alignment = al_c
-    for ci in range(1, 24):
-        c = ws_decl.cell(r_tot_decl, ci)
-        c.font = f_bold
-        c.fill = fill_tot
-        c.border = b_thin
-    for ci, w in enumerate([6, 26, 13, 12, 7, 7, 9, 28, 22, 12, 16, 16, 8, 16, 16, 8, 15, 16, 16, 16, 16, 15, 44], start=1):
-        ws_decl.column_dimensions[get_column_letter(ci)].width = w
-    ws_decl.freeze_panes = "E2"
+                codes_15 = ["(1a)", "(1b)", "(2)", "(3)", "(4)", "(5)", "(6)", "(7)", "(8)", "(9)=(7)x(8)", "(10)", "(11)", "(12)", "[13=(10x11)-(12)]", "(14)=(9)+(13)"]
+                for idx_c, code_s in enumerate(codes_15):
+                    ws_d.cell(3, 8 + idx_c, code_s)
+
+                ws_d.cell(1, 23, "ĐỐI CHIẾU & KIỂM TRA TỜ KHAI 01/NTNN")
+                ws_d.merge_cells(start_row=1, start_column=23, end_row=1, end_column=26)
+                for ci, txt, code_s in (
+                    (23, "Thuế GTGT\n(Số kiểm tra)", "[KT1]"),
+                    (24, "Thuế TNDN\n(Số kiểm tra)", "[KT2]"),
+                    (25, "Chênh lệch\n(KT - Kê khai)", "[KT3]"),
+                    (26, "Kết quả kiểm tra tờ khai (Nhóm D)", "[KT4]"),
+                ):
+                    ws_d.cell(2, ci, txt)
+                    ws_d.cell(3, ci, code_s)
+
+                total_cols = 26
+                decl_end_col = 22
+                widths = [6, 26, 14, 12, 7, 7, 9, 28, 20, 14, 16, 12, 17, 12, 17, 10, 17, 17, 10, 16, 17, 18, 17, 17, 16, 44]
+                sum_cols = (13, 15, 17, 18, 20, 21, 22, 23, 24, 25)
+                rate_cols = (16, 19)
+                text_cols = (3, 10, 11)
+                center_cols = (1, 4, 5, 6, 7, 12, 14)
+                warn_col = 26
+                bold_col = 22
+
+        for rr in (1, 2, 3):
+            for cc in range(1, total_cols + 1):
+                c = ws_d.cell(rr, cc)
+                c.border = b_thin
+                c.alignment = al_c
+                if rr == 3 and cc >= 8:
+                    c.font = f_code
+                    c.fill = fill_code
+                elif cc > decl_end_col:
+                    c.font = f_hdr_w
+                    c.fill = fill_audit_hdr
+                else:
+                    c.font = f_hdr_w
+                    c.fill = fill_hdr
+
+        for idx, d in enumerate(sub_items, start=1):
+            r = idx + 3
+            if is_03_mode:
+                vals = [
+                    idx, d.file_name, d.mst, d.ky_kkhai, d.year, d.so_lan, d.ky_mode,
+                    d.noi_dung, d.mst_nt, d.hop_dong, round(d.dt_chua_gtgt), d.ngay_tt,
+                    round(d.dt_tndn), d.ty_le_tndn / 100.0, round(d.mien_giam_dta), round(d.thue_tndn),
+                    f"=MAX(0,ROUND(M{r}*N{r}-O{r},0))",
+                    f"=Q{r}-P{r}",
+                    d.audit_flag,
+                ]
+            elif not use_tt80:
+                vals = [
+                    idx, d.file_name, d.mst, d.ky_kkhai, d.year, d.so_lan, d.ky_mode,
+                    d.noi_dung, d.mst_nt, d.hop_dong, round(d.dt_chua_gtgt), d.ngay_tt,
+                    round(d.dt_gtgt), d.ty_le_gtgt / 100.0, round(d.thue_gtgt),
+                    round(d.dt_tndn), d.ty_le_tndn / 100.0, round(d.mien_giam_dta), round(d.thue_tndn), round(d.tong_thue),
+                    f"=ROUND(M{r}*N{r},0)",
+                    f"=MAX(0,ROUND(P{r}*Q{r}-R{r},0))",
+                    f"=(U{r}+V{r})-T{r}",
+                    d.audit_flag,
+                ]
+            else:
+                vals = [
+                    idx, d.file_name, d.mst, d.ky_kkhai, d.year, d.so_lan, d.ky_mode,
+                    d.noi_dung, d.ten_nganh_nghe, d.mst_nt, d.hop_dong, d.ngay_hd, round(d.dt_chua_gtgt), d.ngay_tt,
+                    round(d.dt_gtgt), d.ty_le_gtgt / 100.0, round(d.thue_gtgt),
+                    round(d.dt_tndn), d.ty_le_tndn / 100.0, round(d.mien_giam_dta), round(d.thue_tndn), round(d.tong_thue),
+                    f"=ROUND(O{r}*P{r},0)",
+                    f"=MAX(0,ROUND(R{r}*S{r}-T{r},0))",
+                    f"=(W{r}+X{r})-V{r}",
+                    d.audit_flag,
+                ]
+            for ci, v in enumerate(vals, start=1):
+                c = ws_d.cell(r, ci, _safe_xl(v))
+                c.font = f_err if (d.is_issue and ci == warn_col) else (f_bold if ci == bold_col else f_reg)
+                c.border = b_thin
+                if ci in text_cols:
+                    c.number_format = "@"
+                    c.alignment = al_l
+                elif ci in center_cols:
+                    c.alignment = al_c
+                elif ci in rate_cols:
+                    c.number_format = "0.0%"
+                    c.alignment = al_r
+                elif ci in sum_cols:
+                    c.number_format = NUM
+                    c.alignment = al_r
+                else:
+                    c.alignment = al_l
+                if ci == warn_col:
+                    c.fill = fill_err if d.is_issue else fill_ok
+
+        last_d = max(4, len(sub_items) + 3)
+        r_tot = last_d + 1
+        ws_d.cell(r_tot, 2, "TỔNG CỘNG (03/NTNN)" if is_03_mode else "TỔNG CỘNG (01/NTNN)").alignment = al_l
+        for ci in sum_cols:
+            col_l = get_column_letter(ci)
+            c = ws_d.cell(r_tot, ci, f"=SUM({col_l}4:{col_l}{last_d})" if sub_items else 0)
+            c.number_format = NUM
+            c.alignment = al_r
+        warn_l = get_column_letter(warn_col)
+        ws_d.cell(r_tot, warn_col, f'=COUNTIF({warn_l}4:{warn_l}{last_d},"<>Hợp lệ")&" dòng cảnh báo"' if sub_items else "0").alignment = al_c
+        for ci in range(1, total_cols + 1):
+            c = ws_d.cell(r_tot, ci)
+            c.font = f_bold
+            c.fill = fill_tot
+            c.border = b_thin
+        for ci, w in enumerate(widths, start=1):
+            ws_d.column_dimensions[get_column_letter(ci)].width = w
+        ws_d.freeze_panes = "E4"
+
+        if is_03_mode:
+            return (None, f"{sname}!P{r_tot}")
+        if not use_tt80:
+            return (f"{sname}!O{r_tot}", f"{sname}!S{r_tot}")
+        return (f"{sname}!Q{r_tot}", f"{sname}!U{r_tot}")
+
+    if items_03 and not items_01:
+        vat_ref, cit_ref = _render_decl_sheet(ws_decl, items_03, is_03_mode=True)
+        vat_tot_formula: Any = 0
+        cit_tot_formula: Any = f"={cit_ref}"
+    elif items_01 and items_03 and ws_decl_03 is not None:
+        v1, c1 = _render_decl_sheet(ws_decl, items_01, is_03_mode=False)
+        _, c3 = _render_decl_sheet(ws_decl_03, items_03, is_03_mode=True)
+        vat_tot_formula = f"={v1}"
+        cit_tot_formula = f"={c1}+{c3}"
+    else:
+        v1, c1 = _render_decl_sheet(ws_decl, items_01, is_03_mode=False)
+        vat_tot_formula = f"={v1}"
+        cit_tot_formula = f"={c1}"
 
     # =========================================================================
     # SHEET 3: CanhBao_BoSot_SoKeToan (100% công thức động NET/GROSS!)
@@ -337,9 +551,9 @@ def export_fct_audit_excel(
 
     counts = summary.get("counts", {"A": 0, "B": 0, "C": 0, "D": 0})
     sum_rows = [
-        ("1", "Tổng số dòng hợp đồng đã kê khai trên 01/NTNN (đã loại bản trùng)", len(decl_items), f"Đã tự động loại {dup_decl_count} tờ khai trùng"),
-        ("2", "Tổng số thuế GTGT nhà thầu đã kê khai trên 01/NTNN (đồng)", f"=KiemTra_ToKhai_01NTNN!N{r_tot_decl}", "Tiểu mục 1704 / 1701 (TQ_NTNN)"),
-        ("3", "Tổng số thuế TNDN nhà thầu đã kê khai trên 01/NTNN (đồng)", f"=KiemTra_ToKhai_01NTNN!R{r_tot_decl}", "Tiểu mục 1056 / 1052 (TQ_NTNN)"),
+        ("1", "Tổng số dòng hợp đồng đã kê khai trên Tờ khai NTNN (đã loại bản trùng)", len(decl_items), f"Đã tự động loại {dup_decl_count} tờ khai trùng"),
+        ("2", "Tổng số thuế GTGT nhà thầu đã kê khai (đồng)", vat_tot_formula, "Tiểu mục 1704 / 1701 (TQ_NTNN)"),
+        ("3", "Tổng số thuế TNDN nhà thầu đã kê khai (đồng)", cit_tot_formula, "Tiểu mục 1056 / 1052 (TQ_NTNN)"),
         ("4", "Số dòng hợp đồng trên 01/NTNN có cảnh báo rủi ro (Nhóm D: sai thuế suất / quên Gross-up / DTA)", summary.get("decl_issues", 0), "Xem chi tiết tại sheet KiemTra_ToKhai_01NTNN"),
         ("5", "Số bút toán Sổ kế toán khớp an toàn (Nhóm A) / Miễn thuế hợp pháp (Nhóm B)", f"{counts['A']} khớp / {counts['B']} miễn", "Điều 2 TT 103/2014/TT-BTC"),
         ("6", "Số bút toán CẢNH BÁO ĐỎ bỏ sót chưa kê khai 01/NTNN (Nhóm C)", counts["C"], "Xem chi tiết từng bút toán tại CanhBao_BoSot_SoKeToan"),
